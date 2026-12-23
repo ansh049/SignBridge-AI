@@ -58,3 +58,21 @@ def test_modular_speech_provider_factory() -> None:
 
     with pytest.raises(ValueError, match="Unsupported speech provider"):
         get_speech_provider("unknown")  # type: ignore[arg-type]
+
+
+def test_multilingual_bengali_tamil_spanish_french() -> None:
+    bn = translate_text_to_isl("অনুগ্রহ ফর্ম জমা")
+    assert bn["detected_language"] == "bn"
+    assert bn["gloss_sequence"] == ["PLEASE", "FORM", "SUBMIT"]
+
+    ta = translate_text_to_isl("தயவுசெய்து படிவம் சமர்ப்பிக்க")
+    assert ta["detected_language"] == "ta"
+    assert ta["gloss_sequence"] == ["PLEASE", "FORM", "SUBMIT"]
+
+    es = translate_text_to_isl("Por favor enviar formulario hoy")
+    assert es["detected_language"] == "es"
+    assert es["gloss_sequence"] == ["PLEASE", "SUBMIT", "FORM", "TODAY"]
+
+    fr = translate_text_to_isl("Bonjour bureau aide")
+    assert fr["detected_language"] == "fr"
+    assert fr["gloss_sequence"] == ["HELLO", "OFFICE", "HELP"]

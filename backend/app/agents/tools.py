@@ -55,9 +55,7 @@ def normalize_glosses(glosses: list[str]) -> list[str]:
         expanded = GLOSS_ALIAS_MAP.get(tok, tok)
         if out and expanded.endswith(f" {out[-1]}"):
             out[-1] = expanded
-        elif out and out[-1].endswith(f" {expanded}"):
-            continue
-        elif out and out[-1] == expanded:
+        elif out and (out[-1].endswith(f" {expanded}") or out[-1] == expanded):
             continue
         else:
             out.append(expanded)

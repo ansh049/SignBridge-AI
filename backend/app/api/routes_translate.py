@@ -1,4 +1,4 @@
-"""Reverse translation API routes (English/Hindi -> ISL gloss & sign sequence)."""
+"""Reverse translation API routes (13 languages -> ISL gloss & sign sequence)."""
 
 from __future__ import annotations
 
@@ -7,16 +7,16 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.services.text_to_isl import translate_text_to_isl
+from app.services.text_to_isl import LanguageCode, translate_text_to_isl
 
 router = APIRouter(prefix="/api", tags=["translate"])
 
 
 class TextToIslRequest(BaseModel):
-    """Request payload for English/Hindi to ISL gloss translation."""
+    """Request payload for multilingual text to ISL gloss translation."""
 
     text: str = Field(..., min_length=1, max_length=1000)
-    language: Literal["auto", "en", "hi"] = Field(default="auto")
+    language: LanguageCode = Field(default="auto")
 
 
 class SignItemResponse(BaseModel):
@@ -32,10 +32,11 @@ class SignItemResponse(BaseModel):
 
 
 class TextToIslResponse(BaseModel):
-    """Structured response for Direction B reverse translation."""
+    """Structured response for Direction B multilingual reverse translation."""
 
     source_text: str
-    detected_language: Literal["en", "hi"]
+    detected_language: str
+    detected_language_name: str
     normalized_text: str
     gloss_sequence: list[str]
     sign_items: list[SignItemResponse]
@@ -45,7 +46,7 @@ class TextToIslResponse(BaseModel):
 
 @router.post("/text-to-isl", response_model=TextToIslResponse)
 async def text_to_isl_endpoint(payload: TextToIslRequest) -> TextToIslResponse:
-    """Translate English or Hindi text into an ordered ISL-oriented gloss sequence."""
+    """Translate text in English, Hindi, or 11 additional languages to ISL glosses."""
     try:
         result = translate_text_to_isl(text=payload.text, language=payload.language)
     except ValueError as exc:

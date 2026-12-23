@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ArrowRight, Check, Copy, Languages, Mic, MicOff } from "lucide-react";
 import { IslVideoPlayer } from "@/components/IslVideoPlayer";
 import { translateTextToIsl } from "@/lib/api";
-import type { TextToIslResponse } from "@/lib/types";
+import type { TextToIslResponse, TranslationLanguageCode } from "@/lib/types";
 
 interface SpeechRecognitionInstance {
   lang: string;
@@ -16,22 +16,42 @@ interface SpeechRecognitionInstance {
   stop: () => void;
 }
 
-const QUICK_PHRASES = [
-  { label: "Submit form", text: "Please submit your application today", lang: "en" as const },
-  { label: "Find office", text: "Where is the accessibility office?", lang: "en" as const },
-  { label: "हिन्दी उदाहरण", text: "कृपया फॉर्म जमा करें", lang: "hi" as const },
+const LANGUAGES: Array<{ code: TranslationLanguageCode; label: string; speechLocale: string }> = [
+  { code: "auto", label: "Auto Detect", speechLocale: "en-IN" },
+  { code: "en", label: "English", speechLocale: "en-IN" },
+  { code: "hi", label: "Hindi (हिन्दी)", speechLocale: "hi-IN" },
+  { code: "bn", label: "Bengali (বাংলা)", speechLocale: "bn-IN" },
+  { code: "ta", label: "Tamil (தமிழ்)", speechLocale: "ta-IN" },
+  { code: "te", label: "Telugu (తెలుగు)", speechLocale: "te-IN" },
+  { code: "mr", label: "Marathi (मराठी)", speechLocale: "mr-IN" },
+  { code: "gu", label: "Gujarati (ગુજરાતી)", speechLocale: "gu-IN" },
+  { code: "kn", label: "Kannada (ಕನ್ನಡ)", speechLocale: "kn-IN" },
+  { code: "ml", label: "Malayalam (മലയാളം)", speechLocale: "ml-IN" },
+  { code: "pa", label: "Punjabi (ਪੰਜਾਬੀ)", speechLocale: "pa-IN" },
+  { code: "ur", label: "Urdu (اردو)", speechLocale: "ur-PK" },
+  { code: "es", label: "Spanish (Español)", speechLocale: "es-ES" },
+  { code: "fr", label: "French (Français)", speechLocale: "fr-FR" },
+];
+
+const QUICK_PHRASES: Array<{ label: string; text: string; lang: TranslationLanguageCode }> = [
+  { label: "Submit form", text: "Please submit your application today", lang: "en" },
+  { label: "हिन्दी", text: "कृपया फॉर्म जमा करें", lang: "hi" },
+  { label: "বাংলা", text: "অনুগ্রহ ফর্ম জমা", lang: "bn" },
+  { label: "தமிழ்", text: "தயவுசெய்து படிவம் சமர்ப்பிக்க", lang: "ta" },
+  { label: "Español", text: "Por favor enviar formulario hoy", lang: "es" },
+  { label: "Français", text: "Bonjour bureau aide", lang: "fr" },
 ];
 
 export function TextToIslPanel() {
   const [text, setText] = useState("Please submit your application today");
-  const [language, setLanguage] = useState<"auto" | "en" | "hi">("auto");
+  const [language, setLanguage] = useState<TranslationLanguageCode>("auto");
   const [loading, setLoading] = useState(false);
   const [listening, setListening] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TextToIslResponse | null>(null);
 
-  const handleTranslate = async (overrideText?: string, overrideLang?: "auto" | "en" | "hi") => {
+  const handleTranslate = async (overrideText?: string, overrideLang?: TranslationLanguageCode) => {
     setError(null);
     const targetText = (overrideText ?? text).trim();
     const targetLang = overrideLang ?? language;
@@ -62,7 +82,8 @@ export function TextToIslPanel() {
       return;
     }
     const recognition = new Rec();
-    recognition.lang = language === "hi" ? "hi-IN" : "en-IN";
+    const selected = LANGUAGES.find((l) => l.code === language);
+    recognition.lang = selected?.speechLocale ?? "en-IN";
     recognition.interimResults = false;
     recognition.onresult = (event) => {
       const transcript = event.results?.[0]?.[0]?.transcript;
@@ -86,7 +107,6 @@ export function TextToIslPanel() {
 
   return (
     <div className="space-y-4">
-      {/* Quick phrase selector */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-xs text-slate-500 dark:text-slate-400">Try:</span>
         {QUICK_PHRASES.map((p) => (
@@ -105,19 +125,20 @@ export function TextToIslPanel() {
         ))}
       </div>
 
-      {/* Controls row */}
       <div className="flex flex-wrap items-center gap-2">
         <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
           <Languages className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
           <span className="sr-only">Language</span>
           <select
             value={language}
-            onChange={(e) => setLanguage(e.target.value as "auto" | "en" | "hi")}
+            onChange={(e) => setLanguage(e.target.value as TranslationLanguageCode)}
             className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none dark:text-white"
           >
-            <option value="auto" className="dark:bg-slate-900">Auto detect</option>
-            <option value="en" className="dark:bg-slate-900">English</option>
-            <option value="hi" className="dark:bg-slate-900">Hindi (हिन्दी)</option>
+            {LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code} className="dark:bg-slate-900">
+                {l.label}
+              </option>
+            ))}
           </select>
         </label>
 
@@ -131,22 +152,8 @@ export function TextToIslPanel() {
               : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           }`}
         >
-          {listening ? (
-            <>
-              <MicOff className="h-3.5 w-3.5" />
-              Listening
-              <span className="ml-0.5 flex h-3 items-end gap-0.5" aria-hidden="true">
-                <span className="wave-bar h-full w-0.5 rounded-full bg-rose-600" />
-                <span className="wave-bar h-full w-0.5 rounded-full bg-rose-500" style={{ animationDelay: "0.18s" }} />
-                <span className="wave-bar h-full w-0.5 rounded-full bg-rose-400" style={{ animationDelay: "0.36s" }} />
-              </span>
-            </>
-          ) : (
-            <>
-              <Mic className="h-3.5 w-3.5" />
-              Speak
-            </>
-          )}
+          {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+          {listening ? "Listening" : "Speak"}
         </button>
 
         {result && (
@@ -165,12 +172,11 @@ export function TextToIslPanel() {
         )}
       </div>
 
-      {/* Text input */}
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={3}
-        placeholder="Type a sentence in English or Hindi..."
+        placeholder="Type a sentence in English, Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Urdu, Spanish, or French..."
         className="w-full resize-none rounded-xl border border-slate-200 bg-white p-3.5 text-sm leading-relaxed text-slate-900 placeholder-slate-400 transition focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500 dark:focus:border-teal-400"
       />
 
@@ -200,6 +206,7 @@ export function TextToIslPanel() {
 
       {result && (
         <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          {result.detected_language_name ? `Detected: ${result.detected_language_name} · ` : ""}
           {result.disclaimer}
         </p>
       )}

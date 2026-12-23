@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { translateTextToIsl, type LanguageCode } from "@/lib/server/text-to-isl";
+import {
+  translateTextToIsl,
+  VALID_LANG_CODES,
+  type LanguageCode,
+} from "@/lib/server/text-to-isl";
 
 export async function POST(request: Request) {
   try {
@@ -7,8 +11,10 @@ export async function POST(request: Request) {
     if (typeof body.text !== "string" || !body.text.trim()) {
       return NextResponse.json({ detail: "Input text must not be empty." }, { status: 422 });
     }
-    const language: LanguageCode =
-      body.language === "en" || body.language === "hi" ? body.language : "auto";
+    const rawLang = typeof body.language === "string" ? body.language.toLowerCase() : "auto";
+    const language: LanguageCode = VALID_LANG_CODES.has(rawLang)
+      ? (rawLang as LanguageCode)
+      : "auto";
     const result = translateTextToIsl(body.text, language);
     return NextResponse.json(result);
   } catch (err) {

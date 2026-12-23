@@ -3,6 +3,7 @@ import type {
   HealthResponse,
   HitlDraft,
   TextToIslResponse,
+  TranslationLanguageCode,
 } from "./types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
@@ -20,7 +21,7 @@ export async function fetchHealth(): Promise<HealthResponse> {
 
 export async function translateTextToIsl(
   text: string,
-  language: "auto" | "en" | "hi" = "auto"
+  language: TranslationLanguageCode = "auto"
 ): Promise<TextToIslResponse> {
   const res = await fetch(`${API_BASE_URL}/api/text-to-isl`, {
     method: "POST",

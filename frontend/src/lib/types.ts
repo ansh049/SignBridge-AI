@@ -73,9 +73,26 @@ export interface SignItem {
   letters: string[];
 }
 
+export type TranslationLanguageCode =
+  | "auto"
+  | "en"
+  | "hi"
+  | "bn"
+  | "ta"
+  | "te"
+  | "mr"
+  | "gu"
+  | "kn"
+  | "ml"
+  | "pa"
+  | "ur"
+  | "es"
+  | "fr";
+
 export interface TextToIslResponse {
   source_text: string;
-  detected_language: "en" | "hi";
+  detected_language: string;
+  detected_language_name?: string;
   normalized_text: string;
   gloss_sequence: string[];
   sign_items: SignItem[];
