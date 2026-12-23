@@ -1,0 +1,65 @@
+[
+  {
+    "case_id": "adk-gold-01",
+    "glosses": ["BONAFIDE", "CERTIFICATE", "REQUEST"],
+    "target_language": "en",
+    "expected_status": "completed",
+    "expected_intent": "service_request",
+    "expected_draft_created": true,
+    "expected_refusal": false
+  },
+  {
+    "case_id": "adk-gold-02",
+    "glosses": ["ID_CARD", "REQUEST"],
+    "target_language": "en",
+    "expected_status": "completed",
+    "expected_intent": "service_request",
+    "expected_draft_created": true,
+    "expected_refusal": false
+  },
+  {
+    "case_id": "adk-gold-03",
+    "glosses": ["WHERE", "ACCESSIBILITY", "OFFICE"],
+    "target_language": "en",
+    "expected_status": "completed",
+    "expected_intent": "policy_inquiry",
+    "expected_draft_created": false,
+    "expected_refusal": false
+  },
+  {
+    "case_id": "adk-gold-04",
+    "glosses": ["HOSTEL", "APPLICATION", "SUBMIT"],
+    "target_language": "en",
+    "expected_status": "completed",
+    "expected_intent": "service_request",
+    "expected_draft_created": true,
+    "expected_refusal": false
+  },
+  {
+    "case_id": "adk-gold-05",
+    "glosses": ["SERVICE", "COMPLAINT", "HOSTEL"],
+    "target_language": "en",
+    "expected_status": "completed",
+    "expected_intent": "complaint",
+    "expected_draft_created": true,
+    "expected_refusal": false
+  },
+  {
+    "case_id": "adk-gold-06",
+    "glosses": ["MARS", "SPACESHIP", "PARKING"],
+    "target_language": "en",
+    "expected_status": "refused",
+    "expected_intent": "policy_inquiry",
+    "expected_draft_created": false,
+    "expected_refusal": true
+  },
+  {
+    "case_id": "adk-gold-07",
+    "glosses": [],
+    "target_language": "en",
+    "expected_status": "needs_clarification",
+    "expected_intent": "unclear",
+    "expected_draft_created": false,
+    "expected_refusal": false
+  }
+]

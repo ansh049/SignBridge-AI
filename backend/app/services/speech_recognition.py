@@ -1,0 +1,104 @@
+"""Modular speech-recognition provider interface for Direction B.
+
+Supports switching between:
+  - Browser Web Speech API (client-side, zero backend compute)
+  - Whisper (server-side via optional `faster-whisper` package)
+"""
+
+from __future__ import annotations
+
+import logging
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+logger = logging.getLogger("signbridge.speech")
+
+SpeechProviderName = Literal["web_speech", "whisper"]
+
+
+@dataclass(frozen=True)
+class TranscriptionResult:
+    """Structured speech transcription result."""
+
+    text: str
+    language: str
+    provider: SpeechProviderName
+    confidence: float | None = None
+
+
+class SpeechRecognizer(ABC):
+    """Abstract interface for speech-to-text providers."""
+
+    provider_name: SpeechProviderName
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """Return True if the provider is ready for local inference."""
+
+    @abstractmethod
+    def transcribe_file(self, audio_path: Path, language: str | None = None) -> TranscriptionResult:
+        """Transcribe an audio file into text."""
+
+
+class WebSpeechClientProvider(SpeechRecognizer):
+    """Placeholder marker indicating browser-side Web Speech API is used."""
+
+    provider_name: SpeechProviderName = "web_speech"
+
+    def is_available(self) -> bool:
+        return True
+
+    def transcribe_file(self, audio_path: Path, language: str | None = None) -> TranscriptionResult:
+        raise NotImplementedError(
+            "Web Speech API runs in the browser; use the Whisper provider for server-side audio files."
+        )
+
+
+class WhisperProvider(SpeechRecognizer):
+    """Optional server-side Whisper transcription via `faster-whisper`."""
+
+    provider_name: SpeechProviderName = "whisper"
+
+    def __init__(self, model_size: str = "base") -> None:
+        self.model_size = model_size
+        self._model = None
+
+    def is_available(self) -> bool:
+        try:
+            import faster_whisper  # noqa: F401
+        except ImportError:
+            return False
+        return True
+
+    def transcribe_file(self, audio_path: Path, language: str | None = None) -> TranscriptionResult:
+        if not audio_path.exists():
+            raise FileNotFoundError(f"Audio file not found: {audio_path}")
+        if not self.is_available():
+            raise RuntimeError(
+                "Whisper provider requires optional dependency `faster-whisper`. "
+                "Install with: pip install -e '.[speech]'"
+            )
+        from faster_whisper import WhisperModel
+
+        if self._model is None:
+            self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+
+        segments, info = self._model.transcribe(str(audio_path), language=language)
+        text = " ".join(seg.text.strip() for seg in segments).strip()
+        return TranscriptionResult(
+            text=text,
+            language=info.language or (language or "en"),
+            provider="whisper",
+            confidence=getattr(info, "language_probability", None),
+        )
+
+
+def get_speech_provider(name: SpeechProviderName = "web_speech") -> SpeechRecognizer:
+    """Factory returning the configured speech recognition provider."""
+    if name == "whisper":
+        return WhisperProvider()
+    if name == "web_speech":
+        return WebSpeechClientProvider()
+    raise ValueError(f"Unsupported speech provider: {name}")

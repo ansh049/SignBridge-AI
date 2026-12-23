@@ -1,0 +1,68 @@
+name: CD Deploy to AWS ECR & EC2
+
+# Trigger manually or on pushes to main after AWS secrets are configured.
+# Recommended EC2 size: t3.small / t3.medium (avoid NAT Gateway & unused Elastic IPs).
+# Verify current AWS pricing & Free Plan eligibility before enabling production deploy.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-and-deploy:
+    name: Build, Push to ECR & Deploy to EC2
+    runs-on: ubuntu-latest
+    if: ${{ vars.ENABLE_AWS_DEPLOY == 'true' }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+      ECR_BACKEND_REPO: ${{ vars.ECR_BACKEND_REPO || 'signbridge-backend' }}
+      ECR_FRONTEND_REPO: ${{ vars.ECR_FRONTEND_REPO || 'signbridge-frontend' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push backend image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $REGISTRY/$ECR_BACKEND_REPO:$IMAGE_TAG -t $REGISTRY/$ECR_BACKEND_REPO:latest ./backend
+          docker push $REGISTRY/$ECR_BACKEND_REPO:$IMAGE_TAG
+          docker push $REGISTRY/$ECR_BACKEND_REPO:latest
+
+      - name: Build and push frontend image
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $REGISTRY/$ECR_FRONTEND_REPO:$IMAGE_TAG -t $REGISTRY/$ECR_FRONTEND_REPO:latest ./frontend
+          docker push $REGISTRY/$ECR_FRONTEND_REPO:$IMAGE_TAG
+          docker push $REGISTRY/$ECR_FRONTEND_REPO:latest
+
+      - name: Deploy on EC2 via SSH and verify /health
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER || 'ubuntu' }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$EC2_SSH_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh -o StrictHostKeyChecking=no $EC2_USER@$EC2_HOST "
+            set -e
+            cd /opt/signbridge
+            docker compose pull
+            docker compose up -d --remove-orphans
+            sleep 5
+            curl -sf http://localhost:8000/health
+          "

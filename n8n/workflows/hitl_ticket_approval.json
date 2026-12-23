@@ -1,0 +1,82 @@
+{
+  "name": "SignBridge AI — HITL Ticket Approval (Main Workflow)",
+  "nodes": [
+    {
+      "id": "webhook-draft-created",
+      "name": "Draft Created Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hitl-ticket-draft",
+        "responseMode": "onReceived"
+      }
+    },
+    {
+      "id": "wait-staff-approval",
+      "name": "Wait for Staff Approval (30m timeout)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [500, 300],
+      "parameters": {
+        "resume": "webhook",
+        "amount": 30,
+        "unit": "minutes"
+      },
+      "notes": "MUST remain in the main workflow (not a sub-workflow) per SignBridge AI architecture."
+    },
+    {
+      "id": "http-resume-callback",
+      "name": "Notify FastAPI HITL Callback",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [780, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_CALLBACK_BASE_URL || 'http://backend:8000' }}/api/hitl/callback",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-HITL-Secret",
+              "value": "={{ $env.HITL_WEBHOOK_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "jsonBody": "={{ JSON.stringify({ draft_id: $json.draft_id, decision: $json.decision || 'expired', officer_id: $json.officer_id || 'system-timeout', comment: $json.comment || null, edited_content: $json.edited_content || null }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Draft Created Webhook": {
+      "main": [
+        [
+          {
+            "node": "Wait for Staff Approval (30m timeout)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Staff Approval (30m timeout)": {
+      "main": [
+        [
+          {
+            "node": "Notify FastAPI HITL Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Main-workflow Wait node pauses up to 30 minutes for authorized staff approve/edit/reject before calling back FastAPI."
+  }
+}

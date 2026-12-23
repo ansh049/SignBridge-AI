@@ -1,0 +1,60 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# ML datasets & large artifacts (keep outside Git)
+ml/datasets/*
+!ml/datasets/.gitkeep
+ml/checkpoints/*
+!ml/checkpoints/.gitkeep
+ml/exports/*
+!ml/exports/.gitkeep
+*.pt
+*.pth
+*.onnx
+*.npz
+*.npy
+*.pkl
+*.joblib
+*.mp4
+*.avi
+*.mov
+*.zip
+*.tar.gz
+
+# Sign video assets (keep manifest/gitkeep only)
+frontend/public/signs/*.mp4
+frontend/public/signs/*.webm
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

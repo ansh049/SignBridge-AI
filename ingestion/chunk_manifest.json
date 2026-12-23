@@ -1,0 +1,41 @@
+{
+  "mode": "dry_run_validated",
+  "docs_dir": "C:\\Users\\Ansh\\OneDrive\\Desktop\\SignBridge\\ingestion\\sample_docs",
+  "chunk_count": 18,
+  "documents": [
+    "DOC-ACCESSIBILITY-003",
+    "DOC-BONAFIDE-001",
+    "DOC-HOSTEL-004",
+    "DOC-IDCARD-002"
+  ],
+  "sample_chunks": [
+    {
+      "chunk_id": "DOC-ACCESSIBILITY-003-S0-C0-59cfce343e3c",
+      "doc_id": "DOC-ACCESSIBILITY-003",
+      "title": "SAMPLE SOP: Accessibility Support Office",
+      "source": "SAMPLE_CAMPUS_SOP (Public university template \u2014 NOT verified for a specific institution)",
+      "section": "Purpose",
+      "content": "This sample SOP explains how deaf, hard-of-hearing, and other students with disabilities can request accessibility accommodations and sign-language assistance.",
+      "is_sample": true
+    },
+    {
+      "chunk_id": "DOC-ACCESSIBILITY-003-S1-C0-fe2508101aaa",
+      "doc_id": "DOC-ACCESSIBILITY-003",
+      "title": "SAMPLE SOP: Accessibility Support Office",
+      "source": "SAMPLE_CAMPUS_SOP (Public university template \u2014 NOT verified for a specific institution)",
+      "section": "Services Offered",
+      "content": "- Booking ISL-friendly counter support or a human sign-language interpreter.\n- Accessible exam seating and extra-time accommodation requests.\n- Assistance navigating campus administrative desks.",
+      "is_sample": true
+    },
+    {
+      "chunk_id": "DOC-ACCESSIBILITY-003-S2-C0-4c25c62a4b5a",
+      "doc_id": "DOC-ACCESSIBILITY-003",
+      "title": "SAMPLE SOP: Accessibility Support Office",
+      "source": "SAMPLE_CAMPUS_SOP (Public university template \u2014 NOT verified for a specific institution)",
+      "section": "Required Documents",
+      "content": "- Basic service request form stating preferred communication mode (ISL, written English, or written Hindi).\n- Disability certificate or institutional registration record (only when applying for formal exam accommodations).",
+      "is_sample": true
+    }
+  ],
+  "note": "Dry-run validates chunking & metadata only; use real embedding model + Pinecone API key for live semantic indexing."
+}

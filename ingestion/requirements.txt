@@ -1,0 +1,11 @@
+# Stage 7 Ingestion dependencies (Neo4j AuraDB & Pinecone Starter).
+# Install inside ingestion/.venv:
+#   python -m venv ingestion/.venv
+#   .\ingestion\.venv\Scripts\Activate.ps1
+#   pip install -r ingestion/requirements.txt
+
+neo4j>=5.26.0,<6.0.0
+pinecone>=5.4.0,<8.0.0
+pydantic>=2.9.0,<3.0.0
+python-dotenv>=1.0.1,<2.0.0
+pytest>=8.3.0,<9.0.0
