@@ -9,24 +9,25 @@ interface CitationCardProps {
 export function CitationCard({ citation }: CitationCardProps) {
   const isGraph = citation.source_type === "graph";
   return (
-    <div className="rounded-xl border border-stone-200 bg-white p-3.5 text-xs shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-semibold text-stone-900">
-          [{citation.ref_id}] {citation.title}
-        </span>
-        <span
-          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-            isGraph ? "bg-indigo-100 text-indigo-800" : "bg-blue-100 text-blue-800"
-          }`}
-        >
-          {citation.source_type}
+    <article className="py-3.5 text-sm first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h5 className="font-semibold text-slate-900 dark:text-white">
+          <span className="mr-1.5 font-mono text-xs text-blue-700 dark:text-blue-400">
+            [{citation.ref_id}]
+          </span>
+          {citation.title}
+        </h5>
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          {isGraph ? "Ontology rule" : "Policy document"}
+          {citation.section ? ` · ${citation.section}` : ""}
         </span>
       </div>
-      <p className="mt-1 text-[11px] text-stone-500">
-        Source: <code className="text-stone-700">{citation.source}</code>
-        {citation.section ? ` · ${citation.section}` : ""}
+      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+        {citation.excerpt}
       </p>
-      <p className="mt-1.5 leading-relaxed text-stone-700">{citation.excerpt}</p>
-    </div>
+      <p className="mt-1 font-mono text-[11px] text-slate-400 dark:text-slate-500">
+        {citation.source}
+      </p>
+    </article>
   );
 }

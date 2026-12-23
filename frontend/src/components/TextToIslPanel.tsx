@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Languages, Mic, MicOff, Send } from "lucide-react";
+import { ArrowRight, Check, Copy, Languages, Mic, MicOff } from "lucide-react";
 import { IslVideoPlayer } from "@/components/IslVideoPlayer";
 import { translateTextToIsl } from "@/lib/api";
 import type { TextToIslResponse } from "@/lib/types";
@@ -18,8 +18,8 @@ interface SpeechRecognitionInstance {
 
 const QUICK_PHRASES = [
   { label: "Submit form", text: "Please submit your application today", lang: "en" as const },
-  { label: "Where office?", text: "Where is the accessibility office?", lang: "en" as const },
-  { label: "कृपया फॉर्म जमा करें", text: "कृपया फॉर्म जमा करें", lang: "hi" as const },
+  { label: "Find office", text: "Where is the accessibility office?", lang: "en" as const },
+  { label: "हिन्दी उदाहरण", text: "कृपया फॉर्म जमा करें", lang: "hi" as const },
 ];
 
 export function TextToIslPanel() {
@@ -36,7 +36,7 @@ export function TextToIslPanel() {
     const targetText = (overrideText ?? text).trim();
     const targetLang = overrideLang ?? language;
     if (!targetText) {
-      setError("Please enter or speak a sentence first.");
+      setError("Please type or speak a message first.");
       return;
     }
     setLoading(true);
@@ -58,7 +58,7 @@ export function TextToIslPanel() {
     };
     const Rec = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!Rec) {
-      setError("Browser Web Speech API is unavailable; type your message instead.");
+      setError("Voice input is unavailable in this browser. Type your message instead.");
       return;
     }
     const recognition = new Rec();
@@ -69,7 +69,7 @@ export function TextToIslPanel() {
       if (transcript) setText(transcript);
     };
     recognition.onerror = () => {
-      setError("Speech recognition failed or microphone permission was denied.");
+      setError("Voice input stopped or microphone access was denied.");
       setListening(false);
     };
     recognition.onend = () => setListening(false);
@@ -85,8 +85,10 @@ export function TextToIslPanel() {
   };
 
   return (
-    <div className="space-y-3.5">
-      <div className="flex flex-wrap gap-1.5">
+    <div className="space-y-4">
+      {/* Quick phrase selector */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 text-xs text-slate-500 dark:text-slate-400">Try:</span>
         {QUICK_PHRASES.map((p) => (
           <button
             key={p.label}
@@ -96,80 +98,111 @@ export function TextToIslPanel() {
               setLanguage(p.lang);
               void handleTranslate(p.text, p.lang);
             }}
-            className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1 text-[11px] font-medium text-stone-700 transition hover:border-emerald-600/50 hover:bg-emerald-50 hover:text-emerald-800"
+            className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-teal-50 hover:text-teal-800 whitespace-nowrap shrink-0 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-teal-950/60 dark:hover:text-teal-300"
           >
             {p.label}
           </button>
         ))}
       </div>
 
+      {/* Controls row */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-700">
-          <Languages className="h-3.5 w-3.5 text-emerald-700" />
+        <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+          <Languages className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+          <span className="sr-only">Language</span>
           <select
             value={language}
             onChange={(e) => setLanguage(e.target.value as "auto" | "en" | "hi")}
-            className="bg-transparent text-xs font-medium text-stone-800 focus:outline-none"
+            className="bg-transparent text-xs font-medium text-slate-900 focus:outline-none dark:text-white"
           >
-            <option value="auto">Auto Detect</option>
-            <option value="en">English</option>
-            <option value="hi">Hindi (हिन्दी)</option>
+            <option value="auto" className="dark:bg-slate-900">Auto detect</option>
+            <option value="en" className="dark:bg-slate-900">English</option>
+            <option value="hi" className="dark:bg-slate-900">Hindi (हिन्दी)</option>
           </select>
-        </div>
+        </label>
 
         <button
           type="button"
           onClick={handleSpeech}
           disabled={listening}
-          className={`ml-auto inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+          className={`ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
             listening
-              ? "border-rose-400 bg-rose-50 text-rose-700"
-              : "border-stone-300 bg-white text-stone-700 hover:bg-stone-100"
+              ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           }`}
         >
-          {listening ? <MicOff className="h-3.5 w-3.5 animate-pulse" /> : <Mic className="h-3.5 w-3.5" />}
-          {listening ? "Listening..." : "Voice"}
+          {listening ? (
+            <>
+              <MicOff className="h-3.5 w-3.5" />
+              Listening
+              <span className="ml-0.5 flex h-3 items-end gap-0.5" aria-hidden="true">
+                <span className="wave-bar h-full w-0.5 rounded-full bg-rose-600" />
+                <span className="wave-bar h-full w-0.5 rounded-full bg-rose-500" style={{ animationDelay: "0.18s" }} />
+                <span className="wave-bar h-full w-0.5 rounded-full bg-rose-400" style={{ animationDelay: "0.36s" }} />
+              </span>
+            </>
+          ) : (
+            <>
+              <Mic className="h-3.5 w-3.5" />
+              Speak
+            </>
+          )}
         </button>
 
         {result && (
           <button
             type="button"
             onClick={() => void copyGlosses()}
-            className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
+            className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            {copied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            {copied ? "Copied" : "Copy gloss"}
           </button>
         )}
       </div>
 
+      {/* Text input */}
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={3}
-        placeholder="Type English or Hindi text..."
-        className="w-full rounded-xl border border-stone-300 bg-white p-3 text-sm text-stone-900 placeholder-stone-400 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
+        placeholder="Type a sentence in English or Hindi..."
+        className="w-full resize-none rounded-xl border border-slate-200 bg-white p-3.5 text-sm leading-relaxed text-slate-900 placeholder-slate-400 transition focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:placeholder-slate-500 dark:focus:border-teal-400"
       />
 
       <button
         type="button"
         onClick={() => void handleTranslate()}
         disabled={loading}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-800 active:scale-[0.99] disabled:opacity-50"
+        className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white transition-all duration-150 hover:bg-teal-800 active:scale-[0.99] disabled:opacity-55 dark:bg-teal-600 dark:hover:bg-teal-500"
       >
-        <Send className="h-4 w-4" />
-        {loading ? "Translating..." : "Translate to ISL Gloss Sequence"}
+        {loading ? "Translating…" : "Translate to ISL Sequence"}
+        {!loading && <ArrowRight className="h-4 w-4" />}
       </button>
 
       {error && (
-        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+        <div
+          role="alert"
+          className="animate-pop rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200"
+        >
           {error}
         </div>
       )}
 
-      <IslVideoPlayer sentence={result?.source_text ?? ""} signItems={result?.sign_items ?? []} />
+      <IslVideoPlayer
+        sentence={result?.source_text ?? ""}
+        signItems={result?.sign_items ?? []}
+      />
 
-      {result && <p className="text-[11px] leading-relaxed text-stone-500">{result.disclaimer}</p>}
+      {result && (
+        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          {result.disclaimer}
+        </p>
+      )}
     </div>
   );
 }

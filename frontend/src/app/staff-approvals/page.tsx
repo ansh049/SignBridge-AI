@@ -1,17 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
-import { ArrowLeft, CheckCircle2, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
-import { decideDraft, fetchDrafts } from "@/lib/api";
+import { useCallback, useMemo, useState } from "react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Plus,
+  RefreshCw,
+  Search,
+  XCircle,
+} from "lucide-react";
+import { AccessibilityControls } from "@/components/AccessibilityControls";
+import { SiteHeader } from "@/components/SiteHeader";
+import { createHitlDraft, decideDraft, fetchDrafts } from "@/lib/api";
 import type { HitlDraft } from "@/lib/types";
+
+type StatusFilter = "all" | "pending_review" | "approved" | "rejected";
 
 export default function StaffApprovalsPage() {
   const [staffId, setStaffId] = useState("OFF-101");
   const [staffRole, setStaffRole] = useState("officer");
   const [drafts, setDrafts] = useState<HitlDraft[]>([]);
-  const [comment, setComment] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [comments, setComments] = useState<Record<string, string>>({});
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [loading, setLoading] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -22,172 +39,486 @@ export default function StaffApprovalsPage() {
       const data = await fetchDrafts(staffId, staffRole);
       setDrafts(data);
       setLoaded(true);
+      if (data.length > 0) {
+        setSelectedId((prev) =>
+          prev && data.some((item) => item.id === prev) ? prev : data[0].id
+        );
+      } else {
+        setSelectedId(null);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load drafts.");
+      setError(err instanceof Error ? err.message : "Failed to load approval queue.");
     } finally {
       setLoading(false);
     }
   }, [staffId, staffRole]);
 
+  const handleSeedSample = async () => {
+    setSeeding(true);
+    setError(null);
+    try {
+      const created = await createHitlDraft({
+        session_id: "SES-DEMO-COUNTER",
+        service_type: "Bonafide Certificate",
+        description:
+          "Visitor requested a Bonafide Certificate for a bank account application. Verified form AC-102 requirements attached for officer approval.",
+        required_documents: [
+          "Bonafide Request Form (AC-102)",
+          "Valid College Student ID Card",
+          "Latest Semester Fee Receipt",
+        ],
+        policy_evidence: [
+          { ref_id: "G1", title: "Bonafide Certificate — REQUIRES_DOCUMENT" },
+          { ref_id: "V1", title: "SAMPLE SOP: Bonafide Certificate Request" },
+        ],
+      });
+      await loadQueue();
+      setSelectedId(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create sample request.");
+    } finally {
+      setSeeding(false);
+    }
+  };
+
   const handleDecision = async (draftId: string, action: "approve" | "reject") => {
     setError(null);
     try {
-      await decideDraft(draftId, action, staffId, staffRole, { comment });
-      setComment("");
+      await decideDraft(draftId, action, staffId, staffRole, {
+        comment: comments[draftId] ?? "",
+      });
+      setComments((prev) => ({ ...prev, [draftId]: "" }));
       await loadQueue();
+      setSelectedId(draftId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Decision failed.");
     }
   };
 
+  const counts = useMemo(() => {
+    return {
+      all: drafts.length,
+      pending_review: drafts.filter((d) => d.status === "pending_review").length,
+      approved: drafts.filter((d) => d.status === "approved").length,
+      rejected: drafts.filter((d) => d.status === "rejected").length,
+    };
+  }, [drafts]);
+
+  const filteredDrafts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return drafts.filter((d) => {
+      if (statusFilter !== "all" && d.status !== statusFilter) return false;
+      if (!q) return true;
+      const service = (d.draft_content.service_type ?? "").toLowerCase();
+      const desc = (d.draft_content.description ?? "").toLowerCase();
+      return d.id.toLowerCase().includes(q) || service.includes(q) || desc.includes(q);
+    });
+  }, [drafts, search, statusFilter]);
+
+  const selectedDraft =
+    filteredDrafts.find((d) => d.id === selectedId) ?? filteredDrafts[0] ?? null;
+
+  const statusMeta = (status: HitlDraft["status"]) => {
+    if (status === "approved") {
+      return {
+        label: "Approved",
+        textClass: "text-emerald-700 dark:text-emerald-400",
+        dotClass: "bg-emerald-500",
+        icon: CheckCircle2,
+      };
+    }
+    if (status === "rejected") {
+      return {
+        label: "Rejected",
+        textClass: "text-rose-700 dark:text-rose-400",
+        dotClass: "bg-rose-500",
+        icon: XCircle,
+      };
+    }
+    return {
+      label: "Pending review",
+      textClass: "text-amber-700 dark:text-amber-400",
+      dotClass: "bg-amber-500",
+      icon: Clock,
+    };
+  };
+
   return (
     <div className="min-h-screen">
-      <header className="border-b border-[#e4e1da] bg-[#f6f5f1]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-600 text-white shadow-sm">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-amber-700">
-                Human-in-the-Loop Governance
-              </p>
-              <h1 className="text-xl font-bold text-stone-900">Staff Approval Queue</h1>
-            </div>
-          </div>
-          <nav className="flex gap-2 text-xs">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#e4e1da] bg-white px-3.5 py-1.5 font-medium text-stone-700 hover:bg-stone-100"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Studio
-            </Link>
-            <Link
-              href="/analytics"
-              className="rounded-full border border-[#e4e1da] bg-white px-3.5 py-1.5 font-medium text-stone-700 hover:bg-stone-100"
-            >
-              Analytics
-            </Link>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader />
 
-      <main className="mx-auto max-w-6xl px-6 py-8">
-        <section className="bento-card animate-rise flex flex-wrap items-end gap-3 rounded-2xl p-5 text-xs">
-          <label className="font-medium text-stone-600">
+      <main className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8">
+        {/* Page Header */}
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6 dark:border-slate-800">
+          <div className="max-w-2xl">
+            <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
+              Human-in-the-loop review
+            </p>
+            <h1 className="mt-1 font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white">
+              Staff Approval Queue
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              Inspect queued service drafts, verify required documents, and record an approve or
+              reject decision with a timestamped audit trail.
+            </p>
+          </div>
+          <AccessibilityControls />
+        </div>
+
+        {/* Summary Counters Strip */}
+        <section
+          aria-label="Queue summary"
+          className="animate-rise mt-8 grid grid-cols-2 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900"
+        >
+          {[
+            { label: "Total drafts", value: loaded ? counts.all : "—" },
+            { label: "Pending review", value: loaded ? counts.pending_review : "—", accent: "text-amber-700 dark:text-amber-400" },
+            { label: "Approved", value: loaded ? counts.approved : "—", accent: "text-emerald-700 dark:text-emerald-400" },
+            { label: "Rejected", value: loaded ? counts.rejected : "—", accent: "text-rose-700 dark:text-rose-400" },
+          ].map((stat) => (
+            <div key={stat.label} className="p-5">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {stat.label}
+              </p>
+              <p
+                className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${
+                  stat.accent ?? "text-slate-900 dark:text-white"
+                }`}
+              >
+                {stat.value}
+              </p>
+            </div>
+          ))}
+        </section>
+
+        {/* Auth & Actions Bar */}
+        <section className="studio-panel mt-6 flex flex-wrap items-end gap-3 rounded-2xl p-5">
+          <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
             Staff ID
             <input
               value={staffId}
               onChange={(e) => setStaffId(e.target.value)}
-              className="mt-1 block rounded-lg border border-stone-300 bg-white px-3 py-2 font-mono text-stone-900 focus:border-amber-600 focus:outline-none"
+              className="mt-1.5 block h-10 w-36 rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </label>
-          <label className="font-medium text-stone-600">
+          <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
             Role
             <select
               value={staffRole}
               onChange={(e) => setStaffRole(e.target.value)}
-              className="mt-1 block rounded-lg border border-stone-300 bg-white px-3 py-2 text-stone-900 focus:border-amber-600 focus:outline-none"
+              className="mt-1.5 block h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             >
-              <option value="officer">officer</option>
-              <option value="staff">staff</option>
-              <option value="admin">admin</option>
+              <option value="officer">Officer</option>
+              <option value="staff">Staff</option>
+              <option value="admin">Admin</option>
             </select>
           </label>
-          <button
-            type="button"
-            onClick={() => void loadQueue()}
-            disabled={loading}
-            className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            {loading ? "Loading..." : "Load Approval Queue"}
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <button
+              type="button"
+              onClick={() => void handleSeedSample()}
+              disabled={seeding}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {seeding ? "Adding…" : "Add Sample Draft"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadQueue()}
+              disabled={loading}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-amber-600 px-5 text-xs font-semibold text-white transition hover:bg-amber-700 active:scale-[0.98] disabled:opacity-55 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              {loading ? "Loading…" : "Load Queue"}
+            </button>
+          </div>
         </section>
 
         {error && (
-          <div role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+          <div
+            role="alert"
+            className="animate-pop mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200"
+          >
             {error}
           </div>
         )}
 
-        <section className="mt-6 space-y-4">
-          {loaded && drafts.length === 0 && (
-            <div className="bento-card rounded-2xl border-dashed p-10 text-center text-xs text-stone-500">
-              No drafts in the queue yet. Submit a ticket draft from the Studio Copilot panel.
+        {/* Loading skeleton */}
+        {loading && (
+          <div className="mt-6 grid gap-6 lg:grid-cols-12" aria-busy="true">
+            <div className="studio-panel space-y-3 rounded-2xl p-5 lg:col-span-4">
+              <div className="h-12 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+              <div className="h-12 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
             </div>
-          )}
+            <div className="studio-panel space-y-4 rounded-2xl p-6 lg:col-span-8">
+              <div className="h-5 w-1/3 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="h-4 w-full animate-pulse rounded bg-slate-100 dark:bg-slate-800/70" />
+              <div className="h-4 w-2/3 animate-pulse rounded bg-slate-100 dark:bg-slate-800/70" />
+            </div>
+          </div>
+        )}
 
-          {drafts.map((d) => (
-            <article key={d.id} className="bento-card animate-rise rounded-2xl p-6 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="font-mono text-stone-500">{d.id}</span>
-                  <h2 className="mt-0.5 text-lg font-bold text-stone-900">
-                    {d.draft_content.service_type ?? "Service Draft"}
-                  </h2>
-                </div>
-                <span
-                  className={`rounded-full px-3 py-1 font-mono text-[11px] font-bold uppercase ${
-                    d.status === "approved"
-                      ? "bg-emerald-100 text-emerald-800"
-                      : d.status === "rejected"
-                        ? "bg-rose-100 text-rose-800"
-                        : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  {d.status}
-                </span>
+        {/* Pre-load state */}
+        {!loading && !loaded && (
+          <div className="studio-panel mt-6 flex flex-col items-center rounded-2xl p-12 text-center">
+            <Clock className="h-8 w-8 text-amber-600/80 dark:text-amber-400/80" />
+            <h2 className="mt-4 font-display text-lg font-bold text-slate-900 dark:text-white">
+              Load the queue to start reviewing
+            </h2>
+            <p className="mt-1.5 max-w-md text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+              Click &ldquo;Load Queue&rdquo; to inspect submitted drafts, or click &ldquo;Add
+              Sample Draft&rdquo; to test the full approval workflow immediately.
+            </p>
+          </div>
+        )}
+
+        {/* Empty queue state */}
+        {!loading && loaded && drafts.length === 0 && (
+          <div className="studio-panel mt-6 flex flex-col items-center rounded-2xl border-dashed p-12 text-center">
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              No drafts waiting for review
+            </h2>
+            <p className="mt-1.5 max-w-md text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+              Submit a request from the Policy Copilot in the Studio, or create a sample draft
+              above to preview how officers review items.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => void handleSeedSample()}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-amber-600 px-4 text-xs font-semibold text-white transition hover:bg-amber-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Sample Draft
+              </button>
+              <Link
+                href="/#workspace"
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                Open Studio
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {/* Split Review Console */}
+        {!loading && loaded && drafts.length > 0 && (
+          <section className="mt-6 space-y-4">
+            {/* Filters & Search */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900">
+                {(
+                  [
+                    { id: "all", label: `All (${counts.all})` },
+                    { id: "pending_review", label: `Pending (${counts.pending_review})` },
+                    { id: "approved", label: `Approved (${counts.approved})` },
+                    { id: "rejected", label: `Rejected (${counts.rejected})` },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setStatusFilter(t.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold tabular-nums transition whitespace-nowrap shrink-0 ${
+                      statusFilter === t.id
+                        ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
               </div>
 
-              <p className="mt-2 text-sm text-stone-700">{d.draft_content.description}</p>
+              <label className="relative w-full sm:w-72">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search ID, service, or text..."
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder-slate-500"
+                />
+              </label>
+            </div>
 
-              {d.status === "pending_review" && (
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <input
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    placeholder="Optional decision comment..."
-                    className="flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-stone-900 focus:border-emerald-700 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleDecision(d.id, "approve")}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 font-semibold text-white hover:bg-emerald-800"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDecision(d.id, "reject")}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-700 px-4 py-2 font-semibold text-white hover:bg-rose-800"
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    Reject
-                  </button>
-                </div>
-              )}
-
-              <div className="mt-4 border-t border-stone-100 pt-3">
-                <p className="font-semibold text-stone-500">
-                  Audit Trail ({d.audit_events.length})
-                </p>
-                <ul className="mt-1.5 space-y-1 text-[11px] text-stone-600">
-                  {d.audit_events.map((ev) => (
-                    <li key={ev.id} className="font-mono">
-                      {ev.timestamp} · <strong className="text-stone-900">{ev.event_type}</strong> · by {ev.actor}
-                      {typeof ev.metadata?.comment === "string" && ev.metadata.comment && (
-                        <span className="text-emerald-800"> — &ldquo;{ev.metadata.comment}&rdquo;</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+            {filteredDrafts.length === 0 ? (
+              <div className="studio-panel rounded-2xl p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                No drafts match your current search or filter.
               </div>
-            </article>
-          ))}
-        </section>
+            ) : (
+              <div className="grid items-start gap-6 lg:grid-cols-12">
+                {/* Left selectable queue list */}
+                <div className="studio-panel divide-y divide-slate-100 overflow-hidden rounded-2xl lg:col-span-4 dark:divide-slate-800">
+                  {filteredDrafts.map((d) => {
+                    const meta = statusMeta(d.status);
+                    const isSelected = selectedDraft?.id === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setSelectedId(d.id)}
+                        className={`flex w-full flex-col gap-1 p-4 text-left transition-colors ${
+                          isSelected
+                            ? "bg-blue-50/80 dark:bg-blue-950/40"
+                            : "hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                            {d.id}
+                          </span>
+                          <span className={`text-[11px] font-semibold ${meta.textClass}`}>
+                            {meta.label}
+                          </span>
+                        </div>
+                        <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                          {d.draft_content.service_type ?? "Service Request"}
+                        </p>
+                        <p className="line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
+                          {d.draft_content.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Right detail & decision panel */}
+                {selectedDraft && (() => {
+                  const meta = statusMeta(selectedDraft.status);
+                  const StatusIcon = meta.icon;
+                  const docs = Array.isArray(selectedDraft.draft_content.required_documents)
+                    ? selectedDraft.draft_content.required_documents
+                    : [];
+
+                  return (
+                    <article
+                      key={selectedDraft.id}
+                      className="studio-panel animate-slide-card rounded-2xl p-6 sm:p-7 lg:col-span-8"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-5 dark:border-slate-800">
+                        <div>
+                          <p className="font-mono text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                            {selectedDraft.id} · Created{" "}
+                            {new Date(selectedDraft.created_at).toLocaleString()}
+                          </p>
+                          <h2 className="mt-1 font-display text-2xl font-bold text-slate-900 dark:text-white">
+                            {selectedDraft.draft_content.service_type ?? "Service Request"}
+                          </h2>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-xs font-semibold ${meta.textClass}`}
+                        >
+                          <StatusIcon className="h-4 w-4" />
+                          {meta.label}
+                        </span>
+                      </div>
+
+                      <div className="mt-5 space-y-5">
+                        <div>
+                          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            Request summary
+                          </p>
+                          <p className="mt-1.5 text-[15px] leading-relaxed text-slate-700 dark:text-slate-200">
+                            {selectedDraft.draft_content.description}
+                          </p>
+                        </div>
+
+                        {docs.length > 0 && (
+                          <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50">
+                            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                              <FileText className="h-3.5 w-3.5 text-blue-700 dark:text-blue-400" />
+                              Required documents
+                            </p>
+                            <ul className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
+                              {docs.map((doc) => (
+                                <li
+                                  key={doc}
+                                  className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300"
+                                >
+                                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 text-emerald-600 shrink-0 dark:text-emerald-400" />
+                                  <span>{doc}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {selectedDraft.status === "pending_review" && (
+                          <div className="space-y-3 border-t border-slate-100 pt-5 dark:border-slate-800">
+                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Officer decision note (optional)
+                              <input
+                                value={comments[selectedDraft.id] ?? ""}
+                                onChange={(e) =>
+                                  setComments((prev) => ({
+                                    ...prev,
+                                    [selectedDraft.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Add verification note or reason for rejection..."
+                                className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                              />
+                            </label>
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleDecision(selectedDraft.id, "approve")}
+                                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-emerald-700 px-5 text-xs font-semibold text-white transition hover:bg-emerald-800 active:scale-[0.98]"
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                Approve Request
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDecision(selectedDraft.id, "reject")}
+                                className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-rose-700 px-5 text-xs font-semibold text-white transition hover:bg-rose-800 active:scale-[0.98]"
+                              >
+                                <XCircle className="h-4 w-4" />
+                                Reject Request
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Audit timeline */}
+                        <div className="border-t border-slate-100 pt-5 dark:border-slate-800">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                            Audit trail ({selectedDraft.audit_events.length})
+                          </p>
+                          <ol className="mt-3 space-y-3 border-l border-slate-200 pl-4 dark:border-slate-700">
+                            {selectedDraft.audit_events.map((ev) => (
+                              <li key={ev.id} className="relative text-xs">
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute -left-[21px] top-1 h-2 w-2 rounded-full bg-slate-400 dark:bg-slate-500"
+                                />
+                                <p className="font-semibold capitalize text-slate-900 dark:text-white">
+                                  {ev.event_type.replaceAll("_", " ")}
+                                  <span className="ml-2 font-mono font-normal text-slate-500 tabular-nums dark:text-slate-400">
+                                    {new Date(ev.timestamp).toLocaleTimeString()} · {ev.actor}
+                                  </span>
+                                </p>
+                                {typeof ev.metadata?.comment === "string" &&
+                                  ev.metadata.comment && (
+                                    <p className="mt-0.5 text-slate-600 dark:text-slate-300">
+                                      &ldquo;{ev.metadata.comment}&rdquo;
+                                    </p>
+                                  )}
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })()}
+              </div>
+            )}
+          </section>
+        )}
       </main>
     </div>
   );

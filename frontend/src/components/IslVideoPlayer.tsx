@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Film, Pause, Play, RotateCcw } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Subtitles } from "lucide-react";
 import type { SignItem } from "@/lib/types";
 
 interface IslVideoPlayerProps {
@@ -44,45 +44,54 @@ export function IslVideoPlayer({ sentence, signItems }: IslVideoPlayerProps) {
 
   if (signItems.length === 0) {
     return (
-      <div className="flex min-h-48 flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-stone-50 p-6 text-center">
-        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white text-emerald-700 shadow-sm ring-1 ring-stone-200">
-          <Film className="h-5 w-5" />
-        </div>
-        <p className="mt-3 text-sm font-semibold text-stone-800">Visual Stage Ready</p>
-        <p className="mt-1 max-w-xs text-xs text-stone-500">
-          Translate English or Hindi above to preview the animated ISL gloss sequence.
+      <div className="flex min-h-48 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center dark:border-slate-700 dark:bg-slate-800/40">
+        <Subtitles className="h-7 w-7 text-teal-700/70 dark:text-teal-400/70" />
+        <p className="mt-3 font-display text-sm font-semibold text-slate-800 dark:text-slate-200">
+          Playback stage ready
+        </p>
+        <p className="mt-1 max-w-xs text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Enter a phrase above to step through each ISL gloss sign and fingerspelling cue.
         </p>
       </div>
     );
   }
 
-  const progressPct = ((currentIndex + 1) / signItems.length) * 100;
-  const badgeStyles: Record<SignItem["match_type"], string> = {
-    exact: "bg-emerald-100 text-emerald-800 border-emerald-200",
-    synonym: "bg-blue-100 text-blue-800 border-blue-200",
-    fingerspell: "bg-amber-100 text-amber-800 border-amber-200",
-    unavailable: "bg-rose-100 text-rose-800 border-rose-200",
+  const progressRatio = (currentIndex + 1) / signItems.length;
+  const matchLabel: Record<SignItem["match_type"], string> = {
+    exact: "Exact sign match",
+    synonym: "Mapped synonym",
+    fingerspell: "Fingerspelling cue",
+    unavailable: "No dictionary clip",
+  };
+  const matchColor: Record<SignItem["match_type"], string> = {
+    exact: "text-emerald-700 dark:text-emerald-400",
+    synonym: "text-blue-700 dark:text-blue-400",
+    fingerspell: "text-amber-700 dark:text-amber-400",
+    unavailable: "text-rose-700 dark:text-rose-400",
   };
 
   return (
-    <div className="space-y-3 rounded-2xl border border-stone-200 bg-stone-50 p-4">
-      <div className="flex items-center justify-between gap-2 text-xs text-stone-600">
+    <div className="space-y-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
         <span className="truncate">
-          <strong className="text-stone-800">Input:</strong> {sentence}
+          <strong className="font-medium text-slate-700 dark:text-slate-200">Phrase:</strong>{" "}
+          {sentence}
         </span>
-        <span className="shrink-0 rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-semibold text-stone-700 ring-1 ring-stone-200">
+        <span className="font-mono font-semibold text-slate-700 tabular-nums shrink-0 dark:text-slate-200">
           {currentIndex + 1} / {signItems.length}
         </span>
       </div>
 
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+      {/* Smooth scaleX progress indicator */}
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
         <div
-          className="h-full rounded-full bg-emerald-700 transition-all duration-300"
-          style={{ width: `${progressPct}%` }}
+          className="h-full w-full origin-left rounded-full bg-teal-700 transition-transform duration-300 ease-out dark:bg-teal-400"
+          style={{ transform: `scaleX(${progressRatio})` }}
         />
       </div>
 
-      <div className="relative flex min-h-48 flex-col items-center justify-center rounded-xl border border-stone-200 bg-white p-5 text-center shadow-sm">
+      {/* Main Theatrical Sign Display Stage */}
+      <div className="relative flex min-h-52 flex-col items-center justify-center overflow-hidden rounded-xl bg-slate-900 p-6 text-center text-white dark:bg-slate-950">
         {currentItem && currentItem.asset_available && currentItem.video_url ? (
           <video
             key={`${currentItem.gloss}-${currentIndex}`}
@@ -91,31 +100,32 @@ export function IslVideoPlayer({ sentence, signItems }: IslVideoPlayerProps) {
             muted
             playsInline
             onEnded={advance}
-            className="max-h-52 w-full rounded-lg object-contain"
+            className="max-h-56 w-full rounded-lg object-contain"
           />
         ) : currentItem ? (
-          <div key={`${currentItem.gloss}-${currentIndex}`} className="animate-pop flex flex-col items-center">
-            <span
-              className={`rounded-full border px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider ${badgeStyles[currentItem.match_type]}`}
-            >
-              {currentItem.match_type}
+          <div
+            key={`${currentItem.gloss}-${currentIndex}`}
+            className="animate-slide-card flex flex-col items-center"
+          >
+            <p className={`text-xs font-medium ${matchColor[currentItem.match_type].replace("text-emerald-700", "text-emerald-300").replace("text-blue-700", "text-blue-300").replace("text-amber-700", "text-amber-300").replace("text-rose-700", "text-rose-300")}`}>
+              {matchLabel[currentItem.match_type]}
               {currentItem.source ? ` · ${currentItem.source}` : ""}
-            </span>
-            <p className="mt-3 font-mono text-4xl font-extrabold tracking-wide text-stone-900 sm:text-5xl">
+            </p>
+            <p className="mt-2 font-mono text-4xl font-bold tracking-wider text-white sm:text-5xl">
               {currentItem.gloss}
             </p>
             {currentItem.match_type === "synonym" && (
-              <p className="mt-1.5 text-xs font-medium text-blue-700">
+              <p className="mt-2 text-xs text-slate-300">
                 Mapped from &ldquo;{currentItem.original_token}&rdquo;
               </p>
             )}
             {currentItem.match_type === "fingerspell" && (
-              <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
                 {currentItem.letters.map((ch, i) => (
                   <span
                     key={`${ch}-${i}`}
-                    style={{ animationDelay: `${i * 70}ms` }}
-                    className="animate-pop flex h-8 w-8 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 font-mono text-sm font-bold text-amber-900"
+                    style={{ animationDelay: `${i * 65}ms` }}
+                    className="animate-pop flex h-9 w-9 items-center justify-center rounded-lg bg-amber-400/15 font-mono text-sm font-bold text-amber-200 ring-1 ring-amber-400/35"
                   >
                     {ch}
                   </span>
@@ -125,36 +135,37 @@ export function IslVideoPlayer({ sentence, signItems }: IslVideoPlayerProps) {
             {!currentItem.asset_available &&
               currentItem.match_type !== "fingerspell" &&
               currentItem.match_type !== "unavailable" && (
-                <p className="mt-3 text-[11px] text-stone-500">
-                  Add <code className="rounded bg-stone-100 px-1 py-0.5">{currentItem.gloss.toLowerCase()}.mp4</code> in{" "}
-                  <code>frontend/public/signs/</code> to play video.
+                <p className="mt-3 text-[11px] text-slate-400">
+                  Clip slot ready for <code className="text-slate-200">{currentItem.gloss.toLowerCase()}.mp4</code>
                 </p>
               )}
           </div>
         ) : null}
 
         {isPlaying && (
-          <div className="absolute right-3 bottom-3 flex h-3.5 items-end gap-0.5" aria-hidden="true">
-            <span className="wave-bar h-full w-1 rounded-full bg-emerald-600" />
-            <span className="wave-bar h-full w-1 rounded-full bg-emerald-500" style={{ animationDelay: "0.2s" }} />
-            <span className="wave-bar h-full w-1 rounded-full bg-emerald-400" style={{ animationDelay: "0.4s" }} />
+          <div className="absolute bottom-3 right-4 flex h-3.5 items-end gap-0.5" aria-hidden="true">
+            <span className="wave-bar h-full w-1 rounded-full bg-teal-400" />
+            <span className="wave-bar h-full w-1 rounded-full bg-teal-300" style={{ animationDelay: "0.2s" }} />
+            <span className="wave-bar h-full w-1 rounded-full bg-teal-200" style={{ animationDelay: "0.4s" }} />
           </div>
         )}
       </div>
 
+      {/* Transport controls */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => setCurrentIndex((p) => Math.max(0, p - 1))}
           disabled={currentIndex === 0}
-          className="rounded-lg border border-stone-300 bg-white p-1.5 text-stone-700 hover:bg-stone-100 disabled:opacity-35"
+          aria-label="Previous sign"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
         <button
           type="button"
           onClick={() => setIsPlaying((p) => !p)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-800"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-700 px-4 text-xs font-semibold text-white transition hover:bg-teal-800 whitespace-nowrap shrink-0 dark:bg-teal-600 dark:hover:bg-teal-500"
         >
           {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           {isPlaying ? "Pause" : "Play"}
@@ -163,7 +174,8 @@ export function IslVideoPlayer({ sentence, signItems }: IslVideoPlayerProps) {
           type="button"
           onClick={() => setCurrentIndex((p) => Math.min(signItems.length - 1, p + 1))}
           disabled={currentIndex >= signItems.length - 1}
-          className="rounded-lg border border-stone-300 bg-white p-1.5 text-stone-700 hover:bg-stone-100 disabled:opacity-35"
+          aria-label="Next sign"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-50 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
@@ -173,24 +185,28 @@ export function IslVideoPlayer({ sentence, signItems }: IslVideoPlayerProps) {
             setCurrentIndex(0);
             setIsPlaying(true);
           }}
-          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
+          className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           Replay
         </button>
-        <select
-          value={speed}
-          onChange={(e) => setSpeed(Number(e.target.value))}
-          className="ml-auto rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700"
-        >
-          {SPEEDS.map((s) => (
-            <option key={s} value={s}>
-              {s}x
-            </option>
-          ))}
-        </select>
+        <label className="ml-auto inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+          <span className="sr-only">Playback speed</span>
+          <select
+            value={speed}
+            onChange={(e) => setSpeed(Number(e.target.value))}
+            className="bg-transparent font-mono tabular-nums focus:outline-none"
+          >
+            {SPEEDS.map((s) => (
+              <option key={s} value={s} className="dark:bg-slate-900">
+                {s}x
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
+      {/* Clickable timeline sequence */}
       <div className="flex flex-wrap gap-1.5">
         {signItems.map((item, idx) => (
           <button
@@ -200,10 +216,10 @@ export function IslVideoPlayer({ sentence, signItems }: IslVideoPlayerProps) {
               setCurrentIndex(idx);
               setIsPlaying(false);
             }}
-            className={`rounded-lg border px-2.5 py-1 font-mono text-xs font-semibold transition ${
+            className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition whitespace-nowrap shrink-0 ${
               idx === currentIndex
-                ? "border-emerald-700 bg-emerald-700 text-white shadow-sm"
-                : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
+                ? "bg-teal-700 text-white dark:bg-teal-600"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             }`}
           >
             {item.gloss}

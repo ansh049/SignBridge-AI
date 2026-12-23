@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import type { ReliabilityAudit } from "@/lib/types";
 
 interface ShapConfidenceBarProps {
@@ -14,98 +14,124 @@ export function ShapConfidenceBar({
   confidence,
   reliability,
 }: ShapConfidenceBarProps) {
-  const pct = Math.round(confidence * 100);
+  const pct = Math.max(0, Math.min(100, Math.round(confidence * 100)));
   const isUncertain = reliability?.reliability_status === "uncertain";
 
   return (
-    <div
-      className={`rounded-2xl border p-4 transition-colors ${
-        isUncertain
-          ? "border-amber-300 bg-amber-50/70"
-          : reliability
-            ? "border-emerald-300 bg-emerald-50/60"
-            : "border-stone-200 bg-stone-50"
-      }`}
-      aria-live="polite"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div aria-live="polite" className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-            Predicted Sign · BiLSTM / ONNX
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Detected sign
           </p>
-          <p className="mt-0.5 font-mono text-2xl font-extrabold text-stone-900">
+          <p
+            key={predictedSign || "empty"}
+            className="animate-pop mt-0.5 font-mono text-3xl font-bold tracking-tight text-slate-900 dark:text-white"
+          >
             {predictedSign || "—"}
           </p>
         </div>
 
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+        <div
+          className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
             isUncertain
-              ? "border-amber-300 bg-amber-100 text-amber-900"
+              ? "text-amber-700 dark:text-amber-400"
               : reliability
-                ? "border-emerald-300 bg-emerald-100 text-emerald-900"
-                : "border-stone-200 bg-white text-stone-600"
+                ? "text-emerald-700 dark:text-emerald-400"
+                : "text-slate-500 dark:text-slate-400"
           }`}
         >
           {isUncertain ? (
-            <AlertTriangle className="h-3.5 w-3.5" />
+            <AlertTriangle className="h-4 w-4" />
           ) : reliability ? (
-            <CheckCircle2 className="h-3.5 w-3.5" />
+            <CheckCircle2 className="h-4 w-4" />
           ) : (
-            <ShieldCheck className="h-3.5 w-3.5" />
+            <Info className="h-4 w-4" />
           )}
-          {reliability
-            ? isUncertain
-              ? "Uncertain — Repeat Sign"
-              : "Reliable Prediction"
-            : "Awaiting landmarks"}
-        </span>
+          <span>
+            {reliability
+              ? isUncertain
+                ? "Uncertain — ask signer to repeat"
+                : "Reliable reading"
+              : "Awaiting camera or sample preview"}
+          </span>
+        </div>
       </div>
 
-      <div className="mt-4">
-        <div className="flex justify-between text-xs text-stone-600">
-          <span>Model Confidence (softmax)</span>
-          <span className="font-mono font-bold text-blue-700">{pct}%</span>
+      {/* Compositor-only scaleX confidence bar */}
+      <div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-slate-600 dark:text-slate-400">
+            Recognition confidence
+          </span>
+          <span className="font-mono font-semibold text-slate-900 tabular-nums dark:text-white">
+            {pct}%
+          </span>
         </div>
-        <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-stone-200">
+        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
           <div
-            className="h-full rounded-full bg-blue-700 transition-all duration-300"
-            style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+            key={`conf-${predictedSign}-${pct}`}
+            className={`animate-bar-grow h-full rounded-full ${
+              isUncertain
+                ? "bg-amber-500"
+                : reliability
+                  ? "bg-blue-700 dark:bg-blue-500"
+                  : "bg-slate-300 dark:bg-slate-700"
+            }`}
+            style={{ width: `${pct}%` }}
           />
         </div>
       </div>
 
       {reliability && (
-        <div className="mt-4 border-t border-stone-200 pt-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-stone-800">
-              SHAP Reliability Auditor (separate model)
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              Why the system gave this rating
             </span>
-            <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-stone-700 ring-1 ring-stone-200">
-              Risk: {Math.round(reliability.unreliable_probability * 100)}%
+            <span className="font-mono text-slate-500 tabular-nums dark:text-slate-400">
+              Uncertainty risk: {Math.round(reliability.unreliable_probability * 100)}%
             </span>
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-stone-600">
+          <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             {reliability.explanation}
           </p>
+
           {reliability.top_factors.length > 0 && (
-            <ul className="mt-3 space-y-2">
-              {reliability.top_factors.map((f) => {
-                const width = Math.min(100, Math.round(Math.abs(f.shap_impact) * 400));
+            <ul className="space-y-2.5 pt-1">
+              {reliability.top_factors.map((f, idx) => {
+                const factorPct = Math.round(
+                  Math.min(1, Math.max(0.08, Math.abs(f.shap_impact) * 3.2)) * 100
+                );
                 const increasesRisk = f.shap_impact >= 0;
                 return (
                   <li key={f.feature} className="text-xs">
-                    <div className="flex justify-between text-stone-600">
-                      <span className="font-medium text-stone-800">{f.feature}</span>
-                      <span className="font-mono text-[11px]">
-                        val={f.value} | impact={f.shap_impact >= 0 ? "+" : ""}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-700 dark:text-slate-200">
+                        {f.feature}
+                      </span>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          increasesRisk
+                            ? "text-amber-700 dark:text-amber-400"
+                            : "text-emerald-700 dark:text-emerald-400"
+                        }`}
+                      >
+                        {increasesRisk ? "Raises risk" : "Improves clarity"} ·{" "}
+                        {f.shap_impact >= 0 ? "+" : ""}
                         {f.shap_impact}
                       </span>
                     </div>
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                       <div
-                        className={`h-full rounded-full ${increasesRisk ? "bg-amber-600" : "bg-emerald-600"}`}
-                        style={{ width: `${width}%` }}
+                        key={`${predictedSign}-${f.feature}`}
+                        className={`animate-bar-grow h-full rounded-full ${
+                          increasesRisk ? "bg-amber-500" : "bg-emerald-600 dark:bg-emerald-500"
+                        }`}
+                        style={{
+                          width: `${factorPct}%`,
+                          animationDelay: `${idx * 70}ms`,
+                        }}
                       />
                     </div>
                   </li>

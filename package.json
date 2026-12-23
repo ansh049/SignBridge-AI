@@ -1,0 +1,14 @@
+{
+  "name": "signbridge-ai",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=signbridge-frontend",
+    "build": "npm run build --workspace=signbridge-frontend",
+    "start": "npm run start --workspace=signbridge-frontend",
+    "lint": "npm run lint --workspace=signbridge-frontend"
+  }
+}
