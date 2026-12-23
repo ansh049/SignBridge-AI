@@ -9,6 +9,7 @@ Safety invariants:
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -16,10 +17,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.db_mongo import get_mongo_db, log_session_event
 from app.core.security import verify_staff_auth, verify_webhook_secret
 from app.services.n8n_client import trigger_hitl_webhook
 
 router = APIRouter(prefix="/api", tags=["hitl"])
+logger = logging.getLogger("signbridge.hitl")
 
 DraftStatus = Literal[
     "pending_review",
@@ -75,17 +78,38 @@ _DRAFTS: dict[str, dict[str, Any]] = {}
 _PROCESSED_CALLBACK_IDS: set[str] = set()
 
 
+def _persist_draft_mongo(draft: dict[str, Any]) -> None:
+    """Upsert draft document into MongoDB when MONGODB_URI is configured."""
+    db = get_mongo_db()
+    if db is None:
+        return
+    try:
+        db["agent_drafts"].update_one(
+            {"id": draft["id"]},
+            {"$set": dict(draft)},
+            upsert=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - keep local store active on DB outage
+        logger.warning("MongoDB draft persist failed: %s", exc)
+
+
 def _record_audit(draft: dict[str, Any], event_type: str, actor: str, metadata: dict[str, Any]) -> None:
-    draft["audit_events"].append(
-        {
-            "id": f"AUD-{uuid.uuid4().hex[:8].upper()}",
-            "event_type": event_type,
-            "actor": actor,
-            "resource_id": draft["id"],
-            "metadata": metadata,
-            "timestamp": datetime.now(UTC).isoformat(),
-        }
-    )
+    event = {
+        "id": f"AUD-{uuid.uuid4().hex[:8].upper()}",
+        "event_type": event_type,
+        "actor": actor,
+        "resource_id": draft["id"],
+        "metadata": metadata,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    draft["audit_events"].append(event)
+    db = get_mongo_db()
+    if db is not None:
+        try:
+            db["audit_events"].insert_one(dict(event))
+        except Exception as exc:  # noqa: BLE001 - audit log fallback
+            logger.warning("MongoDB audit insert failed: %s", exc)
+    log_session_event(event_type, draft["session_id"], {"draft_id": draft["id"], "actor": actor})
 
 
 def _check_expiry(draft: dict[str, Any]) -> None:
@@ -129,6 +153,7 @@ def _apply_decision(
         actor,
         {"comment": comment, "edited": bool(edited_content)},
     )
+    _persist_draft_mongo(draft)
     return draft
 
 
@@ -180,6 +205,7 @@ async def create_draft(payload: CreateDraftRequest) -> DraftResponse:
         }
     )
     draft["n8n_trigger"] = n8n_res
+    _persist_draft_mongo(draft)
     return DraftResponse(**draft)
 
 
