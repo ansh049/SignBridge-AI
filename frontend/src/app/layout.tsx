@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SignBridge AI — Two-Way ISL Accessibility Copilot",
+  title: "SignBridge AI — Two-Way ISL Accessibility Studio",
   description:
-    "Real-time two-way Indian Sign Language (ISL) accessibility platform for public-service counters.",
+    "Accessible, privacy-first two-way Indian Sign Language (ISL) copilot for public-service counters.",
 };
 
 export default function RootLayout({

@@ -46,13 +46,21 @@ ACTION_KEYWORDS = frozenset(
 
 
 def normalize_glosses(glosses: list[str]) -> list[str]:
-    """Clean, uppercase, expand known aliases, and drop empty tokens."""
+    """Clean, uppercase, expand known aliases, and collapse duplicate adjacent words."""
     out: list[str] = []
     for raw in glosses:
         tok = raw.strip().upper()
         if not tok or tok == "UNKNOWN":
             continue
-        out.append(GLOSS_ALIAS_MAP.get(tok, tok))
+        expanded = GLOSS_ALIAS_MAP.get(tok, tok)
+        if out and expanded.endswith(f" {out[-1]}"):
+            out[-1] = expanded
+        elif out and out[-1].endswith(f" {expanded}"):
+            continue
+        elif out and out[-1] == expanded:
+            continue
+        else:
+            out.append(expanded)
     return out
 
 

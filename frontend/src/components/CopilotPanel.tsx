@@ -1,16 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import { Bot, FileCheck2, ShieldAlert, Sparkles } from "lucide-react";
 import { CitationCard } from "@/components/CitationCard";
 import { HitlDraftModal } from "@/components/HitlDraftModal";
 import { askCopilot, createHitlDraft } from "@/lib/api";
 import type { AgentWorkflowResult } from "@/lib/types";
 
 const PRESETS = [
-  { label: "Bonafide Certificate", glosses: ["BONAFIDE", "CERTIFICATE", "REQUEST"] },
-  { label: "College ID Card", glosses: ["ID_CARD", "REQUEST"] },
-  { label: "Accessibility Office", glosses: ["WHERE", "ACCESSIBILITY", "OFFICE"] },
-  { label: "Unsupported (Refusal Test)", glosses: ["MARS", "PARKING", "PASS"] },
+  { label: "Bonafide Certificate", glosses: ["BONAFIDE", "CERTIFICATE", "REQUEST"], safe: true },
+  { label: "College ID Card", glosses: ["ID_CARD", "REQUEST"], safe: true },
+  { label: "Accessibility Office", glosses: ["WHERE", "ACCESSIBILITY", "OFFICE"], safe: true },
+  { label: "Hostel Complaint", glosses: ["SERVICE", "COMPLAINT", "HOSTEL"], safe: true },
+  { label: "Refusal Guardrail Test", glosses: ["MARS", "PARKING", "PASS"], safe: false },
 ];
 
 export function CopilotPanel() {
@@ -78,8 +80,17 @@ export function CopilotPanel() {
               setGlossInput(p.glosses.join(" "));
               void runQuery(p.glosses);
             }}
-            className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300 hover:border-sky-400 hover:text-white"
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
+              p.safe
+                ? "border-stone-200 bg-stone-50 text-stone-700 hover:border-blue-600/40 hover:bg-blue-50 hover:text-blue-800"
+                : "border-rose-200 bg-rose-50 text-rose-700 hover:border-rose-400"
+            }`}
           >
+            {p.safe ? (
+              <Sparkles className="h-3 w-3 text-blue-700" />
+            ) : (
+              <ShieldAlert className="h-3 w-3 text-rose-700" />
+            )}
             {p.label}
           </button>
         ))}
@@ -90,12 +101,12 @@ export function CopilotPanel() {
           value={glossInput}
           onChange={(e) => setGlossInput(e.target.value)}
           placeholder="Enter gloss sequence (e.g. BONAFIDE CERTIFICATE REQUEST)"
-          className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+          className="flex-1 rounded-xl border border-stone-300 bg-white px-4 py-2.5 font-mono text-xs text-stone-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
         />
         <select
           value={lang}
           onChange={(e) => setLang(e.target.value as "en" | "hi")}
-          className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-100"
+          className="rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-xs font-semibold text-stone-800"
         >
           <option value="en">EN</option>
           <option value="hi">HI</option>
@@ -104,55 +115,72 @@ export function CopilotPanel() {
           type="button"
           onClick={() => void runQuery()}
           disabled={loading}
-          className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-stone-800 active:scale-[0.99] disabled:opacity-50"
         >
+          <Bot className="h-4 w-4" />
           {loading ? "Running Agents..." : "Ask Copilot"}
         </button>
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">
+        <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
           {error}
         </div>
       )}
 
       {result && (
-        <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-mono text-slate-400">
-              {result.workflow_id} · Intent: {result.normalization.detected_intent}
+        <div className="animate-rise space-y-4 rounded-2xl border border-stone-200 bg-stone-50 p-5">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+            <span className="rounded-full bg-white px-2.5 py-1 text-blue-800 ring-1 ring-blue-200">
+              1. GlossNormalizer ✓
             </span>
+            <span className="text-stone-400">→</span>
             <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+              className={`rounded-full bg-white px-2.5 py-1 ring-1 ${
+                result.policy?.refusal_status
+                  ? "text-rose-800 ring-rose-200"
+                  : "text-indigo-800 ring-indigo-200"
+              }`}
+            >
+              2. PolicyGraphRAG {result.policy?.refusal_status ? "(Refused)" : "✓"}
+            </span>
+            <span className="text-stone-400">→</span>
+            <span className="rounded-full bg-white px-2.5 py-1 text-amber-800 ring-1 ring-amber-200">
+              3. TicketDrafter ({result.ticket_draft?.status ?? "skipped"})
+            </span>
+
+            <span
+              className={`ml-auto rounded-full px-3 py-0.5 font-mono text-[10px] font-bold uppercase ${
                 result.status === "completed"
-                  ? "bg-emerald-500/20 text-emerald-300"
+                  ? "bg-emerald-100 text-emerald-800"
                   : result.status === "refused"
-                    ? "bg-rose-500/20 text-rose-300"
-                    : "bg-amber-500/20 text-amber-300"
+                    ? "bg-rose-100 text-rose-800"
+                    : "bg-amber-100 text-amber-800"
               }`}
             >
               {result.status}
             </span>
           </div>
 
-          <p className="text-sm leading-relaxed text-slate-100">{result.final_answer}</p>
+          <p className="text-sm leading-relaxed text-stone-800">{result.final_answer}</p>
 
           {result.ticket_draft?.draft_created && (
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-amber-700"
             >
+              <FileCheck2 className="h-4 w-4" />
               Review Ticket Draft ({result.ticket_draft.status})
             </button>
           )}
 
           {result.citations.length > 0 && (
-            <div className="space-y-2 pt-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Grounded Evidence Citations ({result.citations.length})
+            <div className="space-y-2 border-t border-stone-200 pt-3">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-stone-500">
+                Verified Citations ({result.citations.length})
               </p>
-              <div className="grid gap-2 md:grid-cols-2">
+              <div className="grid gap-2.5 md:grid-cols-2">
                 {result.citations.map((c) => (
                   <CitationCard key={c.ref_id} citation={c} />
                 ))}

@@ -247,7 +247,7 @@ export function WebcamSignCapture() {
 
   return (
     <div className="space-y-4">
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-slate-800 bg-black">
+      <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-stone-200 bg-stone-950 shadow-inner">
         <video
           ref={videoRef}
           playsInline
@@ -259,11 +259,11 @@ export function WebcamSignCapture() {
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
         {!isRunning && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/80 p-4 text-center">
-            <p className="text-sm font-medium text-slate-200">
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-stone-900/75 p-4 text-center">
+            <p className="text-sm font-semibold text-white">
               Privacy-First Local Landmark Extraction
             </p>
-            <p className="mt-1 max-w-sm text-xs text-slate-400">
+            <p className="mt-1 max-w-sm text-xs text-stone-300">
               MediaPipe runs directly in your browser. Only compact JSON hand &amp;
               pose coordinates are sent to FastAPI — never raw video.
             </p>
@@ -277,7 +277,7 @@ export function WebcamSignCapture() {
           <button
             type="button"
             onClick={startCapture}
-            className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-300"
+            className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
           >
             Start Camera
           </button>
@@ -286,14 +286,14 @@ export function WebcamSignCapture() {
             <button
               type="button"
               onClick={togglePause}
-              className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400"
+              className="rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
             >
               {isPaused ? "Resume" : "Pause"}
             </button>
             <button
               type="button"
               onClick={stopCapture}
-              className="rounded-lg bg-rose-500 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-400"
+              className="rounded-xl bg-rose-700 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-800"
             >
               Stop
             </button>
@@ -303,19 +303,19 @@ export function WebcamSignCapture() {
           type="button"
           onClick={confirmCurrent}
           disabled={!prediction}
-          className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-100 hover:bg-slate-700 disabled:opacity-40"
+          className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-40"
         >
           Confirm Token
         </button>
         <button
           type="button"
           onClick={clearGlosses}
-          className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800"
+          className="rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-600 hover:bg-stone-100"
         >
           Clear Sequence
         </button>
 
-        <span className="ml-auto text-xs text-slate-400">
+        <span className="ml-auto text-xs text-stone-500">
           {status} · WS: {wsConnected ? "connected" : "offline"}
         </span>
       </div>
@@ -323,7 +323,7 @@ export function WebcamSignCapture() {
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
         >
           {error}
         </div>
@@ -337,13 +337,13 @@ export function WebcamSignCapture() {
       />
 
       {/* Accepted Gloss Sequence */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+      <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
             Accepted Gloss Sequence
           </h3>
           {prediction && (
-            <span className="font-mono text-xs text-slate-500">
+            <span className="font-mono text-xs text-stone-500">
               Latency: {prediction.latency_ms.total} ms (infer{" "}
               {prediction.latency_ms.inference} ms)
             </span>
@@ -351,14 +351,14 @@ export function WebcamSignCapture() {
         </div>
         <div className="mt-2 flex min-h-8 flex-wrap gap-2">
           {glossSequence.length === 0 ? (
-            <span className="text-xs text-slate-500">
+            <span className="text-xs text-stone-500">
               Accepted signs will appear here once stabilized or manually confirmed.
             </span>
           ) : (
             glossSequence.map((token, idx) => (
               <span
                 key={`${token}-${idx}`}
-                className="rounded-md border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 font-mono text-xs font-semibold text-sky-200"
+                className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono text-xs font-semibold text-blue-800"
               >
                 {token}
               </span>

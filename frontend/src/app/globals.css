@@ -1,19 +1,109 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #0b1120;
-  --surface: #111827;
-  --border: #1f2937;
-  --text: #f8fafc;
-  --muted: #94a3b8;
-  --accent: #38bdf8;
-  --success: #34d399;
-  --warning: #fbbf24;
-  --danger: #f87171;
+  --bg: #f6f5f1;
+  --surface: #ffffff;
+  --surface-muted: #f0eee9;
+  --border: #e4e1da;
+  --ink: #141414;
+  --ink-muted: #5c5850;
+  --primary: #1d4ed8;
+  --emerald: #047857;
+  --amber: #b45309;
+  --rose: #be123c;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
-  background: var(--bg);
-  color: var(--text);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(at 0% 0%, rgba(29, 78, 216, 0.045) 0px, transparent 50%),
+    radial-gradient(at 100% 0%, rgba(4, 120, 87, 0.045) 0px, transparent 45%);
+  color: var(--ink);
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overflow-x: hidden;
+}
+
+/* Crisp Editorial Bento Card */
+.bento-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow:
+    0 1px 2px rgba(20, 20, 20, 0.04),
+    0 12px 32px -18px rgba(20, 20, 20, 0.09);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s ease,
+    border-color 0.25s ease;
+}
+
+.bento-card:hover {
+  border-color: #d4d0c7;
+  box-shadow:
+    0 2px 6px rgba(20, 20, 20, 0.05),
+    0 20px 44px -20px rgba(20, 20, 20, 0.14);
+}
+
+/* Smooth entrance animation */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-rise {
+  animation: rise-in 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-rise-1 { animation-delay: 0.05s; }
+.animate-rise-2 { animation-delay: 0.12s; }
+.animate-rise-3 { animation-delay: 0.18s; }
+
+/* Tactile pop for active sign word & fingerspell tiles */
+@keyframes pop-in {
+  0% { opacity: 0; transform: scale(0.9) translateY(6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.animate-pop {
+  animation: pop-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Subtle waveform bars */
+@keyframes wave-pulse {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+.wave-bar {
+  transform-origin: bottom;
+  animation: wave-pulse 0.85s ease-in-out infinite;
+}
+
+/* Accessibility toggles */
+body.large-text {
+  font-size: 112.5%;
+}
+
+body.high-contrast {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --border: #141414;
+  --ink: #000000;
+  --ink-muted: #1f2937;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise,
+  .animate-pop,
+  .wave-bar {
+    animation: none !important;
+  }
 }
