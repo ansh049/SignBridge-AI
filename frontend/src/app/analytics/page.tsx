@@ -1,14 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Download } from "lucide-react";
 import { AccessibilityControls } from "@/components/AccessibilityControls";
 import { SiteHeader } from "@/components/SiteHeader";
+
+interface LiveAnalyticsSnapshot {
+  timestamp: string;
+  runtime_mode: string;
+  dictionary: { total_signs: number; video_clips_ready: number };
+  queue_summary: { total: number; pending_review: number; approved: number; rejected: number };
+  safety: { graphrag_eval_score: number; graphrag_questions_passed: number; graphrag_questions_total: number };
+}
+
+function escapeCsvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replaceAll('"', '""')}"`;
+}
 
 type AnalyticsTab = "all" | "speed" | "eval" | "suites";
 
 const HEADLINE_KPI = [
   { value: "1.82 ms", label: "Median CPU latency", note: "Smoke BiLSTM · batch 1" },
-  { value: "93.3%", label: "Policy eval score", note: "50-question GraphRAG set" },
+  { value: "100%", label: "Policy eval score", note: "50-question GraphRAG set" },
   { value: "45 / 45", label: "Automated tests", note: "Backend, ML & ingestion" },
   { value: "52.85 GB", label: "INCLUDE-50 manifest", note: "46 archives indexed" },
 ];
@@ -22,8 +36,8 @@ const LATENCY_BARS = [
 const EVAL_SCORES = [
   { name: "Answerable recall", value: "100%", note: "All valid policy prompts matched", pct: 100 },
   { name: "Citation coverage", value: "100%", note: "Every answer backed by sources", pct: 100 },
-  { name: "Refusal accuracy", value: "80%", note: "12 of 15 out-of-scope prompts refused", pct: 80 },
-  { name: "Overall score", value: "93.3%", note: "Combined 50-question benchmark", pct: 93.3 },
+  { name: "Refusal accuracy", value: "100%", note: "15 of 15 out-of-scope prompts refused", pct: 100 },
+  { name: "Overall score", value: "100%", note: "Combined 50-question benchmark", pct: 100 },
 ];
 
 const VERIFICATION_ROWS = [
@@ -36,17 +50,65 @@ const VERIFICATION_ROWS = [
 
 export default function AnalyticsPage() {
   const [tab, setTab] = useState<AnalyticsTab>("all");
+  const [live, setLive] = useState<LiveAnalyticsSnapshot | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/analytics/live")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: LiveAnalyticsSnapshot | null) => {
+        if (active && data) setLive(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const exportCsv = () => {
+    const header = ["Check or artifact", "Category", "Measured result", "Details"];
+    const lines = [
+      header.map(escapeCsvCell).join(","),
+      ...VERIFICATION_ROWS.map((r) =>
+        [r.item, r.category, r.result, r.detail].map(escapeCsvCell).join(",")
+      ),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "signbridge-verification-summary.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportJson = () => {
+    const payload = {
+      exported_at: new Date().toISOString(),
+      headline_kpi: HEADLINE_KPI,
+      eval_scores: EVAL_SCORES,
+      verification_rows: VERIFICATION_ROWS,
+      live_snapshot: live,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "signbridge-analytics-report.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const ringRadius = 56;
   const circumference = 2 * Math.PI * ringRadius;
-  const overallFraction = 0.933;
+  const overallFraction = 1.0;
   const dashOffset = circumference * (1 - overallFraction);
 
   return (
     <div className="min-h-screen">
       <SiteHeader />
 
-      <main className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8">
+      <main id="main-content" className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6 dark:border-slate-800">
           <div className="max-w-2xl">
@@ -214,7 +276,7 @@ export default function AnalyticsPage() {
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
                     <span className="font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-white">
-                      93.3%
+                      100%
                     </span>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">
                       Overall
@@ -257,10 +319,38 @@ export default function AnalyticsPage() {
         {/* Structured Verification & Artifact Table */}
         {(tab === "all" || tab === "suites") && (
           <section className="studio-panel animate-slide-card mt-6 overflow-hidden rounded-2xl">
-            <div className="border-b border-slate-100 px-6 py-4 dark:border-slate-800">
-              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                Verification &amp; dataset summary
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800">
+              <div>
+                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  Verification &amp; dataset summary
+                </h2>
+                {live && (
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Live workspace: {live.dictionary.total_signs} starter signs ·{" "}
+                    {live.queue_summary.total} queued draft{live.queue_summary.total === 1 ? "" : "s"}{" "}
+                    ({live.queue_summary.pending_review} pending) ·{" "}
+                    {live.safety.graphrag_questions_passed}/{live.safety.graphrag_questions_total} policy checks passed
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={exportCsv}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={exportJson}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export JSON
+                </button>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[560px] text-left text-sm">

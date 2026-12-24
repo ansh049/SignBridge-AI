@@ -10,8 +10,6 @@ const FINAL_STATES = new Set([
   "expired",
 ]);
 
-const ALLOWED_ROLES = new Set(["officer", "staff", "admin"]);
-
 const globalForDrafts = globalThis as unknown as {
   __signbridgeDrafts?: Map<string, HitlDraft>;
 };
@@ -44,22 +42,10 @@ function checkExpiry(draft: HitlDraft) {
   }
 }
 
-export function verifyStaffHeaders(headers: Headers): string | { error: string; status: number } {
-  const staffId = headers.get("x-staff-id")?.trim();
-  const staffRole = headers.get("x-staff-role")?.trim().toLowerCase();
-  if (!staffId || !staffRole) {
-    return { error: "Missing staff authentication headers (X-Staff-Id, X-Staff-Role).", status: 401 };
-  }
-  if (!ALLOWED_ROLES.has(staffRole)) {
-    return { error: "Insufficient role for HITL approval action.", status: 403 };
-  }
-  return staffId;
-}
-
 export function listDrafts(): HitlDraft[] {
   const values = Array.from(draftsStore.values());
   values.forEach(checkExpiry);
-  return values;
+  return values.reverse();
 }
 
 export function getDraft(id: string): HitlDraft | null {
@@ -81,14 +67,17 @@ export function createDraft(payload: {
   const id = `DRF-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
   const draft: HitlDraft = {
     id,
-    session_id: payload.session_id,
-    draft_type: payload.draft_type ?? "service_request",
+    session_id: payload.session_id.trim().slice(0, 64),
+    draft_type: (payload.draft_type ?? "service_request").trim().slice(0, 64),
     draft_content: {
-      service_type: payload.service_type,
-      description: payload.description,
-      required_documents: payload.required_documents ?? [],
+      service_type: payload.service_type.trim().slice(0, 120),
+      description: payload.description.trim().slice(0, 2000),
+      required_documents: (payload.required_documents ?? [])
+        .map((d) => d.trim().slice(0, 200))
+        .filter(Boolean)
+        .slice(0, 25),
     },
-    policy_evidence: payload.policy_evidence ?? [],
+    policy_evidence: (payload.policy_evidence ?? []).slice(0, 25),
     status: "pending_review",
     created_at: now.toISOString(),
     updated_at: now.toISOString(),
@@ -96,7 +85,7 @@ export function createDraft(payload: {
     audit_events: [],
   };
   recordAudit(draft, "draft_created", "ticket_drafter_agent", {
-    session_id: payload.session_id,
+    session_id: draft.session_id,
   });
   draftsStore.set(id, draft);
   return draft;
@@ -125,7 +114,7 @@ export function applyDraftDecision(
   draft.status = decision;
   draft.updated_at = new Date().toISOString();
   recordAudit(draft, `draft_${decision}`, actor, {
-    comment: comment ?? null,
+    comment: comment ? comment.slice(0, 1000) : null,
     edited: Boolean(editedContent),
   });
   return { draft };

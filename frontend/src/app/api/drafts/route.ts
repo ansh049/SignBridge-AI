@@ -1,15 +1,23 @@
 import { NextResponse } from "next/server";
-import { createDraft, listDrafts, verifyStaffHeaders } from "@/lib/server/hitl-store";
+import { checkRateLimit, getClientIp, verifyStaffBearer } from "@/lib/server/auth";
+import { createDraft, listDrafts } from "@/lib/server/hitl-store";
 
 export async function GET(request: Request) {
-  const auth = verifyStaffHeaders(request.headers);
-  if (typeof auth !== "string") {
+  const auth = verifyStaffBearer(request.headers);
+  if ("error" in auth) {
     return NextResponse.json({ detail: auth.error }, { status: auth.status });
   }
   return NextResponse.json(listDrafts());
 }
 
 export async function POST(request: Request) {
+  const ip = getClientIp(request);
+  if (!checkRateLimit(`drafts-create:${ip}`, 20)) {
+    return NextResponse.json(
+      { detail: "Too many draft submissions. Please wait a moment and try again." },
+      { status: 429 }
+    );
+  }
   try {
     const body = (await request.json()) as {
       session_id?: unknown;
@@ -22,13 +30,16 @@ export async function POST(request: Request) {
     if (
       typeof body.session_id !== "string" ||
       !body.session_id.trim() ||
+      body.session_id.length > 64 ||
       typeof body.service_type !== "string" ||
       !body.service_type.trim() ||
+      body.service_type.length > 120 ||
       typeof body.description !== "string" ||
-      !body.description.trim()
+      !body.description.trim() ||
+      body.description.length > 2000
     ) {
       return NextResponse.json(
-        { detail: "session_id, service_type, and description are required." },
+        { detail: "Valid session_id, service_type, and description are required." },
         { status: 422 }
       );
     }
@@ -41,14 +52,13 @@ export async function POST(request: Request) {
         ? body.required_documents.filter((d): d is string => typeof d === "string")
         : [],
       policy_evidence: Array.isArray(body.policy_evidence)
-        ? (body.policy_evidence as Record<string, unknown>[])
+        ? (body.policy_evidence.filter(
+            (e): e is Record<string, unknown> => Boolean(e) && typeof e === "object"
+          ) as Record<string, unknown>[])
         : [],
     });
     return NextResponse.json(draft, { status: 201 });
-  } catch (err) {
-    return NextResponse.json(
-      { detail: err instanceof Error ? err.message : "Invalid draft payload." },
-      { status: 400 }
-    );
+  } catch {
+    return NextResponse.json({ detail: "Invalid draft payload." }, { status: 400 });
   }
 }

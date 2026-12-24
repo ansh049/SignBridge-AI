@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Pause, Play, RotateCcw, Sparkles, Square } from "lucide-react";
+import { Camera, FlipHorizontal2, Pause, Play, RotateCcw, Sparkles, Square } from "lucide-react";
 import { ShapConfidenceBar } from "@/components/ShapConfidenceBar";
 import { initMediaPipeLandmarkers, type MediaPipeBundle } from "@/lib/mediapipe";
 import type { LandmarkFrame, LandmarkPoint, SignPredictionMessage } from "@/lib/types";
@@ -9,7 +9,10 @@ import type { LandmarkFrame, LandmarkPoint, SignPredictionMessage } from "@/lib/
 const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_BASE_URL ?? "";
 
 const WINDOW_SIZE = 45;
-const SEND_INTERVAL_FRAMES = 8;
+const MIN_SIGN_FRAMES = 14;
+const ACTIVE_MOTION_THRESHOLD = 0.012;
+const REST_FRAMES_TO_SEGMENT = 7;
+const LONG_SIGN_SEND_INTERVAL = 18;
 
 const SAMPLE_PREVIEWS: SignPredictionMessage[] = [
   {
@@ -72,6 +75,32 @@ const SAMPLE_PREVIEWS: SignPredictionMessage[] = [
   },
 ];
 
+function computeFrameMotionEnergy(prev: LandmarkFrame | null, curr: LandmarkFrame): number {
+  if (!prev) return 0;
+  let total = 0;
+  let count = 0;
+  const wristPairs: Array<[LandmarkPoint[] | null, LandmarkPoint[] | null]> = [
+    [prev.left_hand, curr.left_hand],
+    [prev.right_hand, curr.right_hand],
+  ];
+  for (const [pHand, cHand] of wristPairs) {
+    if (pHand?.[0] && cHand?.[0]) {
+      const dx = cHand[0].x - pHand[0].x;
+      const dy = cHand[0].y - pHand[0].y;
+      total += Math.hypot(dx, dy);
+      count += 1;
+    }
+  }
+  return count > 0 ? total / count : 0;
+}
+
+function generateSessionId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `SES-${crypto.randomUUID().slice(0, 12).toUpperCase()}`;
+  }
+  return `SES-${Date.now().toString(36).toUpperCase()}`;
+}
+
 export function WebcamSignCapture() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -80,11 +109,18 @@ export function WebcamSignCapture() {
   const mpRef = useRef<MediaPipeBundle | null>(null);
   const rafRef = useRef<number | null>(null);
   const bufferRef = useRef<LandmarkFrame[]>([]);
-  const frameCounterRef = useRef<number>(0);
-  const pausedRef = useRef<boolean>(false);
+  const prevFrameRef = useRef<LandmarkFrame | null>(null);
+  const signingActiveRef = useRef(false);
+  const restFramesRef = useRef(0);
+  const activeFramesSinceSendRef = useRef(0);
+  const sessionIdRef = useRef<string>(generateSessionId());
+  const mirroredRef = useRef(true);
+  const pausedRef = useRef(false);
 
   const [isRunning, setIsRunning] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [mirrored, setMirrored] = useState(true);
+  const [segmentPhase, setSegmentPhase] = useState<"idle" | "signing" | "sent">("idle");
   const [status, setStatus] = useState("Camera ready");
   const [delegate, setDelegate] = useState<string>("—");
   const [wsConnected, setWsConnected] = useState(false);
@@ -92,6 +128,10 @@ export function WebcamSignCapture() {
   const [prediction, setPrediction] = useState<SignPredictionMessage | null>(null);
   const [glossSequence, setGlossSequence] = useState<string[]>([]);
   const [sampleIndex, setSampleIndex] = useState(0);
+
+  useEffect(() => {
+    mirroredRef.current = mirrored;
+  }, [mirrored]);
 
   const connectWebSocket = useCallback(() => {
     if (!WS_BASE_URL) return;
@@ -137,8 +177,13 @@ export function WebcamSignCapture() {
       wsRef.current = null;
     }
     bufferRef.current = [];
+    prevFrameRef.current = null;
+    signingActiveRef.current = false;
+    restFramesRef.current = 0;
+    activeFramesSinceSendRef.current = 0;
     setIsRunning(false);
     setIsPaused(false);
+    setSegmentPhase("idle");
     pausedRef.current = false;
     setWsConnected(false);
     setStatus("Camera ready");
@@ -171,6 +216,21 @@ export function WebcamSignCapture() {
     drawPoints(frame.right_hand, "#fbbf24", 4);
   };
 
+  const sendSegment = useCallback((frames: LandmarkFrame[]) => {
+    if (frames.length < MIN_SIGN_FRAMES) return;
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({
+        type: "frames",
+        session_id: sessionIdRef.current,
+        seq_len: WINDOW_SIZE,
+        top_k: 3,
+        frames: frames.slice(-WINDOW_SIZE),
+      })
+    );
+    setSegmentPhase("sent");
+  }, []);
+
   const loop = useCallback(() => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -186,12 +246,21 @@ export function WebcamSignCapture() {
 
       if (handRes.landmarks && handRes.handednesses) {
         handRes.landmarks.forEach((lms, i) => {
-          const cat = handRes.handednesses[i]?.[0]?.categoryName?.toLowerCase();
+          const rawCat = handRes.handednesses[i]?.[0]?.categoryName?.toLowerCase();
+          // Mirror handedness labels for front-facing selfie view; backend auto_fix_handedness cross-checks wrists.
+          const cat = mirroredRef.current
+            ? rawCat === "left"
+              ? "right"
+              : rawCat === "right"
+                ? "left"
+                : rawCat
+            : rawCat;
           const parsed: LandmarkPoint[] = lms.map((lm) => ({
             x: lm.x,
             y: lm.y,
             z: lm.z,
-            visibility: lm.visibility ?? 1.0,
+            // Do not fabricate 1.0 visibility when MediaPipe omits it on hand landmarks.
+            ...(typeof lm.visibility === "number" ? { visibility: lm.visibility } : {}),
           }));
           if (cat === "left") leftHand = parsed;
           if (cat === "right") rightHand = parsed;
@@ -203,7 +272,7 @@ export function WebcamSignCapture() {
             x: lm.x,
             y: lm.y,
             z: lm.z,
-            visibility: lm.visibility ?? 1.0,
+            ...(typeof lm.visibility === "number" ? { visibility: lm.visibility } : {}),
           }))
         : null;
 
@@ -221,34 +290,53 @@ export function WebcamSignCapture() {
         drawLandmarks(ctx, canvas.width, canvas.height, frame);
       }
 
-      bufferRef.current.push(frame);
-      if (bufferRef.current.length > WINDOW_SIZE) {
-        bufferRef.current.shift();
-      }
+      // Motion-energy sign-boundary segmentation (reduces blurry transition windows).
+      const hasHands = Boolean(leftHand || rightHand);
+      const motion = computeFrameMotionEnergy(prevFrameRef.current, frame);
+      prevFrameRef.current = frame;
 
-      frameCounterRef.current += 1;
-      if (
-        frameCounterRef.current % SEND_INTERVAL_FRAMES === 0 &&
-        bufferRef.current.length >= 15 &&
-        wsRef.current?.readyState === WebSocket.OPEN
-      ) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: "frames",
-            session_id: "local-demo",
-            seq_len: WINDOW_SIZE,
-            top_k: 3,
-            frames: bufferRef.current,
-          })
-        );
+      if (hasHands && motion >= ACTIVE_MOTION_THRESHOLD) {
+        if (!signingActiveRef.current) {
+          signingActiveRef.current = true;
+          bufferRef.current = [];
+          activeFramesSinceSendRef.current = 0;
+          setSegmentPhase("signing");
+        }
+        restFramesRef.current = 0;
+        bufferRef.current.push(frame);
+        if (bufferRef.current.length > WINDOW_SIZE) {
+          bufferRef.current.shift();
+        }
+        activeFramesSinceSendRef.current += 1;
+        if (
+          bufferRef.current.length >= WINDOW_SIZE &&
+          activeFramesSinceSendRef.current >= LONG_SIGN_SEND_INTERVAL
+        ) {
+          sendSegment(bufferRef.current);
+          activeFramesSinceSendRef.current = 0;
+        }
+      } else if (signingActiveRef.current) {
+        bufferRef.current.push(frame);
+        if (bufferRef.current.length > WINDOW_SIZE) {
+          bufferRef.current.shift();
+        }
+        restFramesRef.current += 1;
+        if (restFramesRef.current >= REST_FRAMES_TO_SEGMENT) {
+          sendSegment(bufferRef.current);
+          signingActiveRef.current = false;
+          restFramesRef.current = 0;
+          activeFramesSinceSendRef.current = 0;
+          bufferRef.current = [];
+        }
       }
     }
 
     rafRef.current = requestAnimationFrame(loop);
-  }, []);
+  }, [sendSegment]);
 
   const startCapture = async () => {
     setError(null);
+    sessionIdRef.current = generateSessionId();
     setStatus("Starting camera & MediaPipe…");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -263,13 +351,14 @@ export function WebcamSignCapture() {
 
       const bundle = await initMediaPipeLandmarkers();
       mpRef.current = bundle;
-      setDelegate(bundle.delegate);
+      setDelegate(`${bundle.delegate} · ${bundle.wasmSource}`);
 
       connectWebSocket();
       setIsRunning(true);
       setIsPaused(false);
+      setSegmentPhase("idle");
       pausedRef.current = false;
-      setStatus(`Tracking active (${bundle.delegate})`);
+      setStatus(`Tracking active (${bundle.delegate}, ${bundle.wasmSource} WASM)`);
       rafRef.current = requestAnimationFrame(loop);
     } catch (err) {
       stopCapture();
@@ -291,6 +380,9 @@ export function WebcamSignCapture() {
   const clearGlosses = () => {
     setGlossSequence([]);
     setPrediction(null);
+    bufferRef.current = [];
+    signingActiveRef.current = false;
+    setSegmentPhase("idle");
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "reset" }));
     }
@@ -319,6 +411,8 @@ export function WebcamSignCapture() {
     setStatus("Showing sample audit preview");
   };
 
+  const mirrorClass = mirrored ? "-scale-x-100" : "";
+
   return (
     <div className="space-y-5">
       {/* Camera Stage */}
@@ -327,11 +421,11 @@ export function WebcamSignCapture() {
           ref={videoRef}
           playsInline
           muted
-          className="h-full w-full object-cover"
+          className={`h-full w-full object-cover transition-transform ${mirrorClass}`}
         />
         <canvas
           ref={canvasRef}
-          className="pointer-events-none absolute inset-0 h-full w-full"
+          className={`pointer-events-none absolute inset-0 h-full w-full transition-transform ${mirrorClass}`}
         />
 
         {/* Subtle tracking scan line when live and unpaused */}
@@ -367,8 +461,8 @@ export function WebcamSignCapture() {
                 Private, on-device hand tracking
               </p>
               <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-200 sm:text-sm">
-                Start your camera to map hand and posture landmarks locally, or
-                preview a sample reliability reading without a webcam.
+                Start your camera for mirrored landmark tracking with automatic sign segmentation,
+                or preview a sample reliability reading without a webcam.
               </p>
             </div>
           </>
@@ -409,6 +503,20 @@ export function WebcamSignCapture() {
 
         <button
           type="button"
+          onClick={() => setMirrored((m) => !m)}
+          aria-pressed={mirrored}
+          className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
+            mirrored
+              ? "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          }`}
+        >
+          <FlipHorizontal2 className="h-3.5 w-3.5" />
+          Mirror
+        </button>
+
+        <button
+          type="button"
           onClick={previewSample}
           className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
         >
@@ -444,6 +552,14 @@ export function WebcamSignCapture() {
           <span>Left hand: emerald</span>
           <span aria-hidden="true">·</span>
           <span>Right hand: amber</span>
+          {isRunning && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                Segment: {segmentPhase === "signing" ? "active" : segmentPhase === "sent" ? "captured" : "waiting"}
+              </span>
+            </>
+          )}
         </div>
         <span className="tabular-nums">
           {status}
@@ -461,7 +577,7 @@ export function WebcamSignCapture() {
       )}
 
       {/* Prediction & Reliability Audit */}
-      <div className="border-t border-slate-100 pt-5 dark:border-slate-800">
+      <div className="border-t border-slate-100 pt-5 dark:border-slate-800" aria-live="polite">
         <ShapConfidenceBar
           predictedSign={prediction?.predicted_sign ?? ""}
           confidence={prediction?.confidence ?? 0}

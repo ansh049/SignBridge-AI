@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Contrast, Moon, Sun, Type } from "lucide-react";
+import { PWAInstallButton } from "@/components/PWAInstallButton";
 
 export function AccessibilityControls() {
   const [dark, setDark] = useState(false);
@@ -43,6 +44,7 @@ export function AccessibilityControls() {
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
+      <PWAInstallButton />
       <button
         type="button"
         onClick={toggleLarge}

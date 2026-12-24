@@ -2,15 +2,21 @@
 
 Converts accepted ISL gloss sequences into understandable English or Hindi
 requests while preserving user intent and never inventing missing details.
+Uses Gemini Interactions API (`gemini-helium`) when configured and not running
+a deterministic evaluation seed; otherwise uses deterministic local templates.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from app.agents.tools import normalize_glosses
+from app.services.gemini_client import generate_text, is_gemini_configured
+
+logger = logging.getLogger("signbridge.gloss_agent")
 
 
 class GlossNormalizationResult(BaseModel):
@@ -24,6 +30,7 @@ class GlossNormalizationResult(BaseModel):
     missing_information: list[str] = Field(default_factory=list)
     clarification_required: bool = False
     clarification_question: str | None = None
+    execution_mode: str = Field(default="deterministic_local")
 
 
 def _detect_intent(tokens: list[str]) -> Literal["policy_inquiry", "service_request", "complaint", "unclear"]:
@@ -42,6 +49,8 @@ def _detect_intent(tokens: list[str]) -> Literal["policy_inquiry", "service_requ
 def run_gloss_normalizer(
     glosses: list[str],
     target_language: Literal["en", "hi"] = "en",
+    *,
+    use_live_model: bool = True,
 ) -> GlossNormalizationResult:
     """Normalize an ISL gloss sequence into a structured request."""
     cleaned = normalize_glosses(glosses)
@@ -60,6 +69,7 @@ def run_gloss_normalizer(
                 if target_language == "hi"
                 else "Please repeat your sign sequence clearly so I can understand your request."
             ),
+            execution_mode="deterministic_local",
         )
 
     intent = _detect_intent(cleaned)
@@ -74,9 +84,25 @@ def run_gloss_normalizer(
         else:
             sentence = f"Information needed about: {phrase}."
 
+    execution_mode = "deterministic_local"
     missing: list[str] = []
     if len(cleaned) == 1 and cleaned[0] in {"HELP", "PLEASE", "NEED", "REQUEST", "OFFICE"}:
         missing.append("Please specify which service or document you need help with.")
+
+    if use_live_model and not missing and is_gemini_configured():
+        lang_label = "Hindi (Devanagari)" if target_language == "hi" else "English"
+        system_instruction = (
+            "You convert Indian Sign Language (ISL) gloss tokens into one clear, natural, "
+            f"polite {lang_label} sentence for a campus helpdesk. Preserve every important "
+            "term verbatim. Never invent names, roll numbers, dates, forms, or policies."
+        )
+        text, model_id = generate_text(
+            f"ISL gloss sequence: {' '.join(cleaned)}",
+            system_instruction=system_instruction,
+            thinking_level="low",
+        )
+        sentence = text
+        execution_mode = model_id
 
     return GlossNormalizationResult(
         original_glosses=glosses,
@@ -87,4 +113,5 @@ def run_gloss_normalizer(
         missing_information=missing,
         clarification_required=bool(missing),
         clarification_question=missing[0] if missing else None,
+        execution_mode=execution_mode,
     )

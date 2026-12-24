@@ -10,8 +10,10 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "hitl-ticket-draft",
+        "authentication": "headerAuth",
         "responseMode": "onReceived"
-      }
+      },
+      "notes": "Configure Header Auth credential in n8n expecting header `X-HITL-Secret` matching HITL_WEBHOOK_SECRET."
     },
     {
       "id": "wait-staff-approval",
@@ -31,6 +33,9 @@
       "name": "Notify FastAPI HITL Callback",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
       "position": [780, 300],
       "parameters": {
         "method": "POST",
@@ -77,6 +82,6 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "description": "Main-workflow Wait node pauses up to 30 minutes for authorized staff approve/edit/reject before calling back FastAPI."
+    "description": "Main-workflow Wait node pauses up to 30 minutes for authorized staff approve/edit/reject before retrying callback to FastAPI."
   }
 }

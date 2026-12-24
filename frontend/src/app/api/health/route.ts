@@ -6,7 +6,7 @@ export async function GET() {
     service: "SignBridge AI (Built-in Next.js API)",
     version: "0.1.0",
     environment: process.env.NODE_ENV ?? "development",
-    stage: "embedded-local-mode",
+    stage: "phase-3-local",
     timestamp: new Date().toISOString(),
   });
 }

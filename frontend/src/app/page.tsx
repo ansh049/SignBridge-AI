@@ -56,7 +56,7 @@ const WORKFLOW_STEPS: Array<{
 const KEY_METRICS = [
   { value: "1.82 ms", label: "Median inference speed", detail: "CPU smoke benchmark" },
   { value: "0 MB", label: "Raw video uploaded", detail: "Landmarks extracted locally" },
-  { value: "93.3%", label: "Policy lookup accuracy", detail: "50-question evaluation" },
+  { value: "100%", label: "Policy lookup accuracy", detail: "50-question evaluation" },
   { value: "38 signs", label: "Starter ISL dictionary", detail: "English & Hindi mapped" },
 ];
 
@@ -101,7 +101,7 @@ export default function HomePage() {
     <div className="min-h-screen">
       <SiteHeader />
 
-      <main className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8 lg:pt-14">
+      <main id="main-content" className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8 lg:pt-14">
         {/* Split Editorial Hero */}
         <section className="grid items-stretch gap-8 lg:grid-cols-12 lg:gap-12">
           <div className="flex flex-col justify-center lg:col-span-6">

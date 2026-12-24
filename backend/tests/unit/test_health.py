@@ -13,9 +13,10 @@ def test_health_endpoint_returns_ok() -> None:
     data = response.json()
     assert data["status"] == "ok"
     assert data["service"] == "SignBridge AI"
-    assert data["stage"] == "stage-1-scaffold"
+    assert data["stage"] in {"phase-1-hardened", "phase-1-local"}
     assert "timestamp" in data
     assert "X-Request-ID" in response.headers
+    assert response.headers.get("X-Content-Type-Options") == "nosniff"
 
 
 def test_metrics_endpoint_exposes_prometheus_text() -> None:

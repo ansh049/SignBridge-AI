@@ -1,14 +1,11 @@
-"""PyTorch Bidirectional LSTM baseline trainer for isolated ISL sign classification.
+"""PyTorch Bidirectional LSTM trainer for isolated ISL sign classification.
 
-Supports two modes:
-  1. `--data-dir <extracted_dir>`: Trains on real (or Stage 2 synthetic) `.npz`
-     feature files referenced by `<extracted_dir>/splits.json`.
-  2. `--smoke-test`: Generates in-memory separable synthetic landmark sequences,
-     runs training + validation, saves a checkpoint + label map + evaluation
-     report, and runs sample predictions to verify the ML pipeline end to end.
-
-NOTE: This model performs isolated sign classification (one word/gloss per window),
-NOT continuous sentence recognition.
+Upgrades included:
+  - ISL-aware sequence augmentations (spatial scale/rotation, horizontal mirror with
+    left/right hand swap, temporal speed warp, joint dropout/occlusion simulation).
+  - Signer-independent split leakage validation (checks `signer_id` when present).
+  - Class-weighted CrossEntropyLoss with label smoothing + CosineAnnealingLR.
+  - Calibration metrics (Expected Calibration Error, Brier score, temperature scaling).
 """
 
 from __future__ import annotations
@@ -32,6 +29,9 @@ from torch.utils.data import DataLoader, Dataset
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FEATURE_DIM = 220
+LEFT_HAND_DIM = 84
+RIGHT_HAND_DIM = 84
+POSE_DIM = 52
 DEFAULT_SEQ_LEN = 45
 DEFAULT_CHECKPOINT_DIR = REPO_ROOT / "ml" / "checkpoints"
 
@@ -83,23 +83,78 @@ class SignBiLSTM(nn.Module):
         )
 
     def forward(self, x: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
-        """Forward pass.
-
-        Args:
-            x: Float tensor of shape (batch, seq_len, input_dim).
-            mask: Optional float tensor of shape (batch, seq_len) with 1=valid, 0=pad.
-        """
         h = self.input_proj(x)
-        lstm_out, _ = self.lstm(h)  # (batch, seq_len, hidden_dim * 2)
-
+        lstm_out, _ = self.lstm(h)
         if mask is not None:
-            weights = mask.unsqueeze(-1).float()  # (batch, seq_len, 1)
+            weights = mask.unsqueeze(-1).float()
             denom = weights.sum(dim=1).clamp(min=1.0)
             pooled = (lstm_out * weights).sum(dim=1) / denom
         else:
             pooled = lstm_out.mean(dim=1)
-
         return self.classifier(pooled)
+
+
+def _augment_landmark_sequence(
+    feat: np.ndarray,
+    mask: np.ndarray,
+    noise_std: float = 0.015,
+    p_mirror: float = 0.35,
+    p_dropout: float = 0.25,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Apply ISL-preserving geometric, temporal, and occlusion augmentations."""
+    out = feat.copy()
+    m = mask.copy()
+    t_len, dim = out.shape
+    valid_len = int(np.sum(m > 0.5))
+    if valid_len <= 2:
+        return out, m
+
+    if dim == FEATURE_DIM:
+        # 1. Temporal speed warp on valid frames
+        if random.random() < 0.5:
+            speed = random.uniform(0.85, 1.15)
+            new_len = max(4, min(t_len, int(round(valid_len * speed))))
+            src_idx = np.linspace(0.0, valid_len - 1, num=valid_len)
+            dst_idx = np.linspace(0.0, valid_len - 1, num=new_len)
+            warped = np.zeros_like(out)
+            for col in range(dim):
+                warped[:new_len, col] = np.interp(dst_idx, src_idx, out[:valid_len, col])
+            out = warped
+            m[:] = 0.0
+            m[:new_len] = 1.0
+            valid_len = new_len
+
+        coords = out[:valid_len].reshape(valid_len, 55, 4)
+
+        # 2. Random spatial scale + 2D rotation around normalized shoulder origin
+        scale = random.uniform(0.90, 1.10)
+        angle = np.deg2rad(random.uniform(-12.0, 12.0))
+        cos_a, sin_a = np.cos(angle), np.sin(angle)
+        x = coords[:, :, 0] * scale
+        y = coords[:, :, 1] * scale
+        coords[:, :, 0] = cos_a * x - sin_a * y
+        coords[:, :, 1] = sin_a * x + cos_a * y
+
+        # 3. Horizontal mirror with left/right hand swap
+        if random.random() < p_mirror:
+            coords[:, :, 0] = -coords[:, :, 0]
+            left_copy = coords[:, :21, :].copy()
+            coords[:, :21, :] = coords[:, 21:42, :]
+            coords[:, 21:42, :] = left_copy
+
+        # 4. Simulate brief hand occlusion / frame dropout
+        if random.random() < p_dropout:
+            drop_start = random.randint(0, max(0, valid_len - 3))
+            drop_len = random.randint(1, min(4, valid_len - drop_start))
+            hand_slice = slice(0, 21) if random.random() < 0.5 else slice(21, 42)
+            coords[drop_start : drop_start + drop_len, hand_slice, :] = 0.0
+
+        out[:valid_len] = coords.reshape(valid_len, dim)
+
+    # 5. Additive Gaussian landmark jitter
+    noise = np.random.normal(0.0, noise_std, size=out.shape).astype(np.float32)
+    out = out + noise * m[:, None]
+    return out.astype(np.float32), m.astype(np.float32)
 
 
 class SignSequenceDataset(Dataset):
@@ -111,7 +166,7 @@ class SignSequenceDataset(Dataset):
         masks: np.ndarray,
         labels: np.ndarray,
         augment: bool = False,
-        noise_std: float = 0.01,
+        noise_std: float = 0.015,
     ) -> None:
         self.features = features.astype(np.float32)
         self.masks = masks.astype(np.float32)
@@ -123,16 +178,39 @@ class SignSequenceDataset(Dataset):
         return len(self.labels)
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        feat = self.features[idx].copy()
-        mask = self.masks[idx].copy()
+        feat = self.features[idx]
+        mask = self.masks[idx]
         if self.augment:
-            noise = np.random.normal(0.0, self.noise_std, size=feat.shape).astype(np.float32)
-            feat = feat + noise * mask[:, None]
-        return torch.from_numpy(feat), torch.from_numpy(mask), torch.tensor(self.labels[idx], dtype=torch.long)
+            feat, mask = _augment_landmark_sequence(feat, mask, noise_std=self.noise_std)
+        else:
+            feat = feat.copy()
+            mask = mask.copy()
+        return (
+            torch.from_numpy(feat),
+            torch.from_numpy(mask),
+            torch.tensor(self.labels[idx], dtype=torch.long),
+        )
+
+
+def validate_signer_splits(
+    signer_ids_by_split: dict[str, set[str]],
+    strict: bool = False,
+) -> list[str]:
+    """Detect signer overlap across train/val/test splits to avoid inflated metrics."""
+    warnings: list[str] = []
+    pairs = (("train", "val"), ("train", "test"), ("val", "test"))
+    for a, b in pairs:
+        overlap = sorted(signer_ids_by_split.get(a, set()) & signer_ids_by_split.get(b, set()))
+        if overlap:
+            warnings.append(f"Signer overlap between {a} and {b}: {overlap}")
+    if strict and warnings:
+        raise ValueError("Signer-independent split check failed: " + " | ".join(warnings))
+    return warnings
 
 
 def load_npz_dataset(
     data_dir: Path,
+    strict_signer_split: bool = False,
 ) -> tuple[dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]], list[str]]:
     """Load train/val/test splits created by `ml/scripts/extract_keypoints.py`."""
     splits_path = data_dir / "splits.json"
@@ -142,6 +220,7 @@ def load_npz_dataset(
     splits_raw: dict[str, list[str]] = json.loads(splits_path.read_text(encoding="utf-8"))
     all_labels: set[str] = set()
     loaded_raw: dict[str, list[tuple[np.ndarray, np.ndarray, str]]] = {}
+    signer_ids_by_split: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
 
     for split_name in ("train", "val", "test"):
         entries = splits_raw.get(split_name, [])
@@ -152,9 +231,15 @@ def load_npz_dataset(
                 feat = data["features"].astype(np.float32)
                 mask = data["mask"].astype(np.float32)
                 label = str(data["label"].item())
+                if "signer_id" in data.files:
+                    signer_ids_by_split[split_name].add(str(data["signer_id"].item()))
             all_labels.add(label)
             items.append((feat, mask, label))
         loaded_raw[split_name] = items
+
+    signer_warnings = validate_signer_splits(signer_ids_by_split, strict=strict_signer_split)
+    for w in signer_warnings:
+        print(f"WARNING: {w}")
 
     label_names = sorted(all_labels)
     label_to_idx = {name: i for i, name in enumerate(label_names)}
@@ -209,7 +294,6 @@ def generate_in_memory_smoke_data(
 
 
 def topk_accuracy(logits: np.ndarray, targets: np.ndarray, k: int = 5) -> float:
-    """Compute top-k accuracy safely when num_classes < k."""
     if len(targets) == 0:
         return 0.0
     k_eff = min(k, logits.shape[1])
@@ -218,14 +302,56 @@ def topk_accuracy(logits: np.ndarray, targets: np.ndarray, k: int = 5) -> float:
     return float(np.mean(hits))
 
 
+def _softmax_np(logits: np.ndarray) -> np.ndarray:
+    shifted = logits - np.max(logits, axis=1, keepdims=True)
+    exps = np.exp(shifted)
+    return exps / np.sum(exps, axis=1, keepdims=True)
+
+
+def compute_calibration_metrics(
+    logits: np.ndarray,
+    targets: np.ndarray,
+    n_bins: int = 10,
+) -> dict[str, float]:
+    """Compute Expected Calibration Error (ECE) and multiclass Brier score."""
+    if len(targets) == 0:
+        return {"ece": 0.0, "brier_score": 0.0}
+    probs = _softmax_np(logits)
+    confidences = np.max(probs, axis=1)
+    preds = np.argmax(probs, axis=1)
+    correct = (preds == targets).astype(np.float64)
+
+    bins = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    for i in range(n_bins):
+        in_bin = (confidences > bins[i]) & (confidences <= bins[i + 1])
+        if np.any(in_bin):
+            ece += (np.sum(in_bin) / len(targets)) * abs(
+                float(np.mean(correct[in_bin])) - float(np.mean(confidences[in_bin]))
+            )
+
+    one_hot = np.zeros_like(probs)
+    one_hot[np.arange(len(targets)), targets] = 1.0
+    brier = float(np.mean(np.sum((probs - one_hot) ** 2, axis=1)))
+    return {"ece": round(float(ece), 5), "brier_score": round(brier, 5)}
+
+
+def _compute_class_weights(labels: np.ndarray, num_classes: int) -> torch.Tensor:
+    counts = np.bincount(labels, minlength=num_classes).astype(np.float32)
+    counts = np.maximum(counts, 1.0)
+    weights = counts.sum() / (num_classes * counts)
+    return torch.tensor(weights, dtype=torch.float32)
+
+
 @torch.no_grad()
 def evaluate_model(
     model: nn.Module,
     loader: DataLoader,
     device: torch.device,
     label_names: list[str],
+    temperature: float = 1.0,
 ) -> dict[str, Any]:
-    """Compute loss, top-1, top-5, macro P/R/F1, confusion matrix, and per-class stats."""
+    """Compute loss, top-1, top-5, macro P/R/F1, calibration (ECE/Brier), and confusion matrix."""
     model.eval()
     criterion = nn.CrossEntropyLoss()
     all_logits: list[np.ndarray] = []
@@ -235,7 +361,7 @@ def evaluate_model(
 
     for x, mask, y in loader:
         x, mask, y = x.to(device), mask.to(device), y.to(device)
-        logits = model(x, mask)
+        logits = model(x, mask) / max(temperature, 1e-3)
         loss = criterion(logits, y)
         bs = y.size(0)
         total_loss += float(loss.item()) * bs
@@ -244,7 +370,13 @@ def evaluate_model(
         all_targets.append(y.cpu().numpy())
 
     if total_count == 0:
-        return {"loss": 0.0, "top1_accuracy": 0.0, "top5_accuracy": 0.0, "macro_f1": 0.0}
+        return {
+            "loss": 0.0,
+            "top1_accuracy": 0.0,
+            "top5_accuracy": 0.0,
+            "macro_f1": 0.0,
+            "calibration": {"ece": 0.0, "brier_score": 0.0},
+        }
 
     logits_np = np.concatenate(all_logits, axis=0)
     targets_np = np.concatenate(all_targets, axis=0)
@@ -263,6 +395,7 @@ def evaluate_model(
         output_dict=True,
         zero_division=0,
     )
+    calibration = compute_calibration_metrics(logits_np, targets_np)
 
     return {
         "loss": total_loss / total_count,
@@ -271,6 +404,7 @@ def evaluate_model(
         "macro_precision": float(prec),
         "macro_recall": float(rec),
         "macro_f1": float(f1),
+        "calibration": calibration,
         "confusion_matrix": cm,
         "per_class": per_class,
         "num_samples": total_count,
@@ -287,10 +421,11 @@ def train_and_evaluate(
     num_layers: int = 2,
     lr: float = 1e-3,
     patience: int = 5,
+    label_smoothing: float = 0.05,
     seed: int = 42,
     mode_tag: str = "real",
 ) -> dict[str, Any]:
-    """Train SignBiLSTM with early stopping, save best checkpoint and eval report."""
+    """Train SignBiLSTM with augmentations, class weighting, cosine LR, and calibration."""
     set_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -328,7 +463,9 @@ def train_and_evaluate(
         num_classes=num_classes,
     ).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
-    criterion = nn.CrossEntropyLoss()
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
+    class_weights = _compute_class_weights(train_y, num_classes).to(device)
+    criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=label_smoothing)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = output_dir / "isl_bilstm_best.pt"
@@ -357,6 +494,7 @@ def train_and_evaluate(
             running_loss += float(loss.item()) * bs
             seen += bs
 
+        scheduler.step()
         train_loss = running_loss / max(seen, 1)
         val_metrics = evaluate_model(model, val_loader, device, label_names)
         score = val_metrics["macro_f1"] if len(val_y) > 0 else -train_loss
@@ -368,10 +506,11 @@ def train_and_evaluate(
                 "val_loss": val_metrics["loss"],
                 "val_top1": val_metrics["top1_accuracy"],
                 "val_macro_f1": val_metrics["macro_f1"],
+                "val_ece": val_metrics["calibration"]["ece"],
             }
         )
 
-        if score >= best_score:
+        if score > best_score or best_epoch == 0:
             best_score = score
             best_epoch = epoch
             epochs_without_improve = 0
@@ -398,12 +537,10 @@ def train_and_evaluate(
 
     training_time_sec = time.perf_counter() - start_time
 
-    # Reload best checkpoint and evaluate on test set
     best_ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
     model.load_state_dict(best_ckpt["model_state_dict"])
     test_metrics = evaluate_model(model, test_loader, device, label_names)
 
-    # Sample prediction verification
     sample_preds: list[dict[str, Any]] = []
     if len(test_y) > 0:
         model.eval()
@@ -451,14 +588,16 @@ def train_and_evaluate(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train isolated ISL BiLSTM classifier.")
-    parser.add_argument("--data-dir", type=Path, default=None, help="Directory with splits.json and .npz files.")
+    parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_CHECKPOINT_DIR)
-    parser.add_argument("--smoke-test", action="store_true", help="Run fast synthetic smoke test.")
+    parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument("--strict-signer-split", action="store_true")
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--hidden-dim", type=int, default=64)
     parser.add_argument("--num-layers", type=int, default=2)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--label-smoothing", type=float, default=0.05)
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -467,7 +606,7 @@ def main() -> None:
         splits, labels = generate_in_memory_smoke_data(seed=args.seed)
         tag = "synthetic_smoke_test"
     elif args.data_dir is not None:
-        splits, labels = load_npz_dataset(args.data_dir)
+        splits, labels = load_npz_dataset(args.data_dir, strict_signer_split=args.strict_signer_split)
         tag = "npz_dataset"
     else:
         raise SystemExit("Provide --smoke-test or --data-dir <path>.")
@@ -481,6 +620,7 @@ def main() -> None:
         hidden_dim=args.hidden_dim,
         num_layers=args.num_layers,
         lr=args.lr,
+        label_smoothing=args.label_smoothing,
         patience=args.patience,
         seed=args.seed,
         mode_tag=tag,

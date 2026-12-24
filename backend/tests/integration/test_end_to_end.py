@@ -2,13 +2,19 @@
 
 from fastapi.testclient import TestClient
 
+from app.core.security import create_staff_jwt
 from app.main import app
 
 client = TestClient(app)
-STAFF_HEADERS = {"X-Staff-Role": "officer", "X-Staff-Id": "OFF-E2E-01"}
+
+
+def _staff_headers() -> dict[str, str]:
+    token, _ = create_staff_jwt(staff_id="OFF-E2E-01", role="officer")
+    return {"Authorization": f"Bearer {token}"}
 
 
 def test_e2e_isl_copilot_to_approved_ticket() -> None:
+    staff_headers = _staff_headers()
     # 1. Ask copilot with a grounded service request gloss sequence
     ask = client.post(
         "/api/copilot/ask",
@@ -36,11 +42,11 @@ def test_e2e_isl_copilot_to_approved_ticket() -> None:
     draft_id = draft_resp.json()["id"]
     assert draft_resp.json()["status"] == "pending_review"
 
-    # 3. Authorized staff approves the draft
+    # 3. Authenticated staff approves the draft
     approve = client.post(
         f"/api/drafts/{draft_id}/approve",
         json={"comment": "All documents checked."},
-        headers=STAFF_HEADERS,
+        headers=staff_headers,
     )
     assert approve.status_code == 200
     approved = approve.json()
@@ -51,7 +57,7 @@ def test_e2e_isl_copilot_to_approved_ticket() -> None:
     dup = client.post(
         f"/api/drafts/{draft_id}/approve",
         json={"comment": "Duplicate click"},
-        headers=STAFF_HEADERS,
+        headers=staff_headers,
     )
     assert dup.status_code == 409
 

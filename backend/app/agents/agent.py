@@ -21,7 +21,6 @@ from pydantic import BaseModel, Field
 from app.agents.drafter_agent import TicketDraftResult, run_ticket_drafter
 from app.agents.gloss_agent import GlossNormalizationResult, run_gloss_normalizer
 from app.agents.policy_agent import PolicyRetrievalResult, run_policy_agent
-from app.core.config import get_settings
 from app.core.observability import trace_workflow_span
 
 logger = logging.getLogger("signbridge.agents")
@@ -66,14 +65,14 @@ def run_copilot_workflow(
     deterministic_eval_seed: str | None = None,
 ) -> AgentWorkflowResult:
     """Execute the 3-stage sequential SignBridge AI multi-agent workflow."""
-    settings = get_settings()
     wf_id = f"WF-{uuid.uuid4().hex[:10].upper()}"
     sid = session_id or f"SES-{uuid.uuid4().hex[:8].upper()}"
 
+    use_live = deterministic_eval_seed is None
     models_routed = {
-        "gloss_normalizer": settings.gemini_model_fast,
-        "policy_graphrag": settings.gemini_model_reasoning,
-        "ticket_drafter": settings.gemini_model_fast,
+        "gloss_normalizer": "deterministic_local",
+        "policy_graphrag": "deterministic_local",
+        "ticket_drafter": "deterministic_local",
     }
 
     with trace_workflow_span(
@@ -84,8 +83,9 @@ def run_copilot_workflow(
     ) as span:
         # Stage 1: GlossNormalizerAgent
         norm: GlossNormalizationResult = _with_retry(
-            run_gloss_normalizer, glosses, target_language
+            run_gloss_normalizer, glosses, target_language, use_live_model=use_live
         )
+        models_routed["gloss_normalizer"] = norm.execution_mode or "deterministic_local"
         if norm.clarification_required:
             return AgentWorkflowResult(
                 workflow_id=wf_id,

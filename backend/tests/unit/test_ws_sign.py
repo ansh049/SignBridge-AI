@@ -70,3 +70,15 @@ def test_ws_sign_stream_ping_reset_and_prediction() -> None:
         ws.send_json({"type": "reset"})
         reset_res = ws.receive_json()
         assert reset_res == {"type": "reset_ack", "gloss_sequence": []}
+
+        # Bounds check: too many frames rejected cleanly
+        ws.send_json({"type": "frames", "frames": [{}] * 120})
+        err_frames = ws.receive_json()
+        assert err_frames["type"] == "error"
+        assert err_frames["error"] == "too_many_frames"
+
+        # Invalid JSON rejected cleanly
+        ws.send_text("{not-json")
+        err_json = ws.receive_json()
+        assert err_json["type"] == "error"
+        assert err_json["error"] == "invalid_json"

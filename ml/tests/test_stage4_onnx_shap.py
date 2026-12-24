@@ -59,5 +59,9 @@ def test_reliability_feature_vector_order() -> None:
 def test_shap_auditor_saves_artifacts_and_explanation(tmp_path: Path) -> None:
     report = train_and_save_auditor(export_dir=tmp_path, seed=11, n_samples=120)
     assert (tmp_path / "shap_auditor.joblib").exists()
+    assert (tmp_path / "shap_auditor_trees.json").exists()
     assert (tmp_path / "shap_auditor_metadata.json").exists()
+    assert "test_pr_auc" in report
+    assert "brier_score" in report
+    assert "ece" in report
     assert len(report["sample_unreliable_explanation"]["top_factors"]) == 3

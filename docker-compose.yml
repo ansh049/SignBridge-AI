@@ -1,54 +1,115 @@
 services:
   backend:
+    image: ${BACKEND_IMAGE:-signbridge-backend:local}
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     container_name: signbridge-backend
     env_file:
       - .env
     ports:
       - "8000:8000"
     environment:
-      - APP_ENV=development
-      - ALLOWED_ORIGINS=http://localhost:3000
+      - APP_ENV=${APP_ENV:-development}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
+    volumes:
+      - ./ml/exports:/app/ml/exports:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 3
     restart: unless-stopped
 
   frontend:
+    image: ${FRONTEND_IMAGE:-signbridge-frontend:local}
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+        NEXT_PUBLIC_WS_BASE_URL: ${NEXT_PUBLIC_WS_BASE_URL:-ws://localhost:8000}
     container_name: signbridge-frontend
     ports:
       - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
-      - NEXT_PUBLIC_WS_BASE_URL=ws://localhost:8000
     depends_on:
       backend:
         condition: service_healthy
     restart: unless-stopped
 
-  # Enable n8n when working on Stage 10 (HITL approval workflow):
+  # Enable local PostgreSQL + MongoDB when developing without managed cloud DBs:
+  #   docker compose --profile db up -d postgres mongo
+  postgres:
+    image: postgres:16-alpine
+    container_name: signbridge-postgres
+    profiles: ["db"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-signbridge}
+      POSTGRES_USER: ${POSTGRES_USER:-signbridge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-signbridge_local_only}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-signbridge} -d ${POSTGRES_DB:-signbridge}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:7.0
+    container_name: signbridge-mongo
+    profiles: ["db"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    restart: unless-stopped
+
+  # Enable n8n for HITL approval workflows:
   #   docker compose --profile hitl up -d n8n
   n8n:
-    image: n8nio/n8n:latest
+    image: n8nio/n8n:1.80.3
     container_name: signbridge-n8n
     profiles: ["hitl"]
     ports:
       - "5678:5678"
     environment:
-      - N8N_HOST=localhost
+      - N8N_HOST=${N8N_HOST:-localhost}
       - N8N_PORT=5678
-      - N8N_PROTOCOL=http
-      - WEBHOOK_URL=http://localhost:5678/
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - WEBHOOK_URL=${N8N_WEBHOOK_BASE_URL:-http://localhost:5678/}
+      - N8N_CALLBACK_BASE_URL=${N8N_CALLBACK_BASE_URL:-http://backend:8000}
+      - HITL_WEBHOOK_SECRET=${HITL_WEBHOOK_SECRET}
     volumes:
       - n8n_data:/home/node/.n8n
     restart: unless-stopped
 
+  # Enable HTTPS reverse proxy in production deployments:
+  #   docker compose --profile proxy up -d caddy
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: signbridge-caddy
+    profiles: ["proxy"]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${APP_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - backend
+    restart: unless-stopped
+
 volumes:
+  postgres_data:
+  mongo_data:
   n8n_data:
+  caddy_data:
+  caddy_config:

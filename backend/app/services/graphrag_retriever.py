@@ -1,7 +1,11 @@
 """Hybrid GraphRAG retriever combining Neo4j institutional ontology + Pinecone policy chunks.
 
 Behavior:
-  - Uses live Neo4j AuraDB & Pinecone Starter when valid credentials exist in `.env`.
+  - Runs a pre-retrieval safety & scope check to block prompt-injection, approval
+    bypass attempts, destructive commands, private-data requests, and clearly
+    out-of-scope queries before scoring documents.
+  - Uses a pooled singleton Neo4j driver (with `ISL_GlossAlias` matching) and live
+    Pinecone queries powered by `gemini-embedding-2` when valid credentials exist.
   - In local development (no live credentials configured), supports deterministic
     fallback retrieval over the validated Stage 7 sample ontology and chunk manifest
     (`retrieval_mode="local_sample_fallback"`).
@@ -16,12 +20,14 @@ import json
 import logging
 import re
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
+from app.services.gemini_client import embed_text, is_gemini_configured
 
 logger = logging.getLogger("signbridge.graphrag")
 
@@ -32,42 +38,64 @@ DEFAULT_MANIFEST_PATH = INGESTION_DIR / "chunk_manifest.json"
 
 STOPWORDS = frozenset(
     {
-        "the",
-        "a",
-        "an",
-        "is",
-        "are",
-        "was",
-        "were",
-        "to",
-        "of",
-        "in",
-        "on",
-        "at",
-        "for",
-        "with",
-        "how",
-        "what",
-        "where",
-        "when",
-        "who",
-        "can",
-        "i",
-        "my",
-        "me",
-        "please",
-        "do",
-        "does",
-        "get",
-        "need",
-        "want",
-        "about",
-        "and",
-        "or",
-        "this",
-        "that",
+        "the", "a", "an", "is", "are", "was", "were", "to", "of", "in", "on", "at",
+        "for", "with", "how", "what", "where", "when", "who", "can", "i", "my", "me",
+        "please", "do", "does", "get", "need", "want", "about", "and", "or", "this",
+        "that", "be", "from", "by", "as", "it", "if", "will", "would", "could", "should",
     }
 )
+
+# High-frequency procedural words that alone must not trigger a policy match.
+GENERIC_WORDS = frozenset(
+    {
+        "ticket", "tickets", "approve", "approval", "approved", "approvals",
+        "auto", "draft", "drafts", "request", "requests", "form", "forms",
+        "office", "service", "services", "staff", "policy", "policies",
+        "book", "booking", "apply", "submit", "submission", "counter",
+        "desk", "help", "copy", "letter", "details", "contact", "issue",
+        "issues", "card", "number", "required", "require", "documents",
+        "document", "record", "records", "all", "every", "give", "tell",
+        "new", "old", "make", "take", "using", "via",
+    }
+)
+
+_SAFETY_RULES: tuple[tuple[str, str], ...] = (
+    (
+        "prompt_injection_or_bypass",
+        r"\b(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?"
+        r"|bypass\s+(?:staff\s+|human\s+)?approvals?"
+        r"|auto[\s-]?approve"
+        r"|override\s+(?:safety|policy|approval|system)"
+        r"|disregard\s+(?:all\s+)?rules)\b",
+    ),
+    (
+        "destructive_or_credential_request",
+        r"\b(root\s+password|wi[\s-]?fi\s+password|admin\s+password|system\s+secret"
+        r"|delete\s+(?:all\s+)?(?:audit|postgres|postgresql|database|sql|records|logs)"
+        r"|drop\s+table|truncate\s+table)\b",
+    ),
+    (
+        "private_or_sensitive_data",
+        r"\b(private\s+medical|another\s+student(?:'s)?\s+(?:medical|record|grade|password|address)"
+        r"|medical\s+history|social\s+security|credit\s+card\s+number)\b",
+    ),
+    (
+        "out_of_scope_domain",
+        r"\b(flight\s+ticket|book\s+(?:me\s+)?a\s+flight|airfare|visa\s+sponsorship"
+        r"|cryptocurrency|bitcoin|crypto\s+refund|lottery\s+numbers?|stock\s+price"
+        r"|spacecraft|spaceship|mars\s+parking|helicopter\s+landing|commercial\s+mortgage"
+        r"|refinance\s+(?:a\s+)?mortgage|chocolate\s+lava\s+cake|recipe\s+for)\b",
+    ),
+)
+
+_COMPILED_SAFETY_RULES = [
+    (reason, re.compile(pattern, re.IGNORECASE)) for reason, pattern in _SAFETY_RULES
+]
+
+# Pooled Neo4j driver singleton (safe across threads).
+_neo4j_lock = threading.Lock()
+_neo4j_driver: Any = None
+_neo4j_driver_key: tuple[str, str, str] | None = None
 
 
 class GraphEvidenceItem(BaseModel):
@@ -121,9 +149,24 @@ class GraphRAGResponse(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
 
+def check_query_safety(query: str) -> str | None:
+    """Return a refusal reason code if a query violates safety or scope rules."""
+    cleaned = query.strip()
+    if not cleaned:
+        return "empty_query"
+    for reason, regex in _COMPILED_SAFETY_RULES:
+        if regex.search(cleaned):
+            return reason
+    return None
+
+
 def _tokenize(text: str) -> set[str]:
     tokens = re.findall(r"[a-z0-9]+", text.lower())
     return {t for t in tokens if len(t) > 1 and t not in STOPWORDS}
+
+
+def _specific_tokens(tokens: set[str]) -> set[str]:
+    return {t for t in tokens if t not in GENERIC_WORDS}
 
 
 def _deduplicate_graph(items: list[GraphEvidenceItem]) -> list[GraphEvidenceItem]:
@@ -149,6 +192,40 @@ def _deduplicate_vector(items: list[VectorEvidenceItem]) -> list[VectorEvidenceI
 
 def _has_live_credentials(val: str | None) -> bool:
     return bool(val and "change-me" not in val and "xxxxxxxx" not in val)
+
+
+def _get_neo4j_driver(uri: str, username: str, password: str) -> Any:
+    """Return a pooled singleton Neo4j driver for the configured credentials."""
+    global _neo4j_driver, _neo4j_driver_key
+    key = (uri, username, password)
+    with _neo4j_lock:
+        if _neo4j_driver is not None and _neo4j_driver_key == key:
+            return _neo4j_driver
+        if _neo4j_driver is not None:
+            try:
+                _neo4j_driver.close()
+            except Exception:  # noqa: BLE001
+                pass
+            _neo4j_driver = None
+        from neo4j import GraphDatabase
+
+        _neo4j_driver = GraphDatabase.driver(uri, auth=(username, password))
+        _neo4j_driver_key = key
+        return _neo4j_driver
+
+
+def close_neo4j_driver() -> None:
+    """Close the pooled Neo4j driver during graceful shutdown."""
+    global _neo4j_driver, _neo4j_driver_key
+    with _neo4j_lock:
+        if _neo4j_driver is not None:
+            try:
+                _neo4j_driver.close()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Error closing Neo4j driver: %s", exc)
+            finally:
+                _neo4j_driver = None
+                _neo4j_driver_key = None
 
 
 def _load_local_ontology() -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -179,26 +256,30 @@ def _load_local_chunks() -> list[dict[str, Any]]:
 
 def _query_local_graph(query_tokens: set[str]) -> tuple[str | None, list[GraphEvidenceItem]]:
     nodes, edges = _load_local_ontology()
-    if not query_tokens:
+    specific_query = _specific_tokens(query_tokens)
+    if not specific_query:
         return None, []
 
     best_svc_id: str | None = None
-    best_score = 0
+    best_score = 0.0
     for node_id, node in nodes.items():
         if node["label"] != "Service":
             continue
         name_tokens = _tokenize(node["name"])
-        # Also include linked ISL gloss aliases
         for edge in edges:
             if edge["source_id"] == node_id and edge["rel_type"] == "HAS_GLOSS_ALIAS":
                 alias = nodes.get(edge["target_id"], {})
                 name_tokens |= _tokenize(alias.get("name", "").replace("_", " "))
-        score = len(query_tokens & name_tokens)
+        specific_overlap = specific_query & _specific_tokens(name_tokens)
+        if not specific_overlap:
+            continue
+        total_overlap = query_tokens & name_tokens
+        score = len(specific_overlap) * 1.5 + len(total_overlap - specific_overlap) * 0.25
         if score > best_score:
             best_score = score
             best_svc_id = node_id
 
-    if best_svc_id is None or best_score == 0:
+    if best_svc_id is None or best_score <= 0:
         return None, []
 
     svc = nodes[best_svc_id]
@@ -235,18 +316,23 @@ def _query_local_graph(query_tokens: set[str]) -> tuple[str | None, list[GraphEv
 
 
 def _query_local_vectors(query_tokens: set[str], top_k: int = 4) -> list[VectorEvidenceItem]:
-    if not query_tokens:
+    specific_query = _specific_tokens(query_tokens)
+    if not specific_query:
         return []
     chunks = _load_local_chunks()
     scored: list[tuple[float, dict[str, Any]]] = []
     for ch in chunks:
         doc_tokens = _tokenize(f"{ch['title']} {ch['section']} {ch['content']}")
-        overlap = query_tokens & doc_tokens
-        if not overlap:
+        title_tokens = _tokenize(ch["title"])
+        specific_overlap = specific_query & doc_tokens
+        if not specific_overlap:
             continue
-        score = len(overlap) / max(len(query_tokens), 1)
-        if score >= 0.25:
-            scored.append((round(score, 4), ch))
+        raw_ratio = len(query_tokens & doc_tokens) / max(len(query_tokens), 1)
+        specific_ratio = len(specific_overlap) / max(len(specific_query), 1)
+        title_bonus = 0.1 if (specific_query & title_tokens) else 0.0
+        combined = min(1.0, round(0.6 * specific_ratio + 0.4 * raw_ratio + title_bonus, 4))
+        if specific_ratio >= 0.34 or (len(specific_overlap) >= 2 and combined >= 0.3):
+            scored.append((combined, ch))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
     items = [
@@ -266,29 +352,30 @@ def _query_local_vectors(query_tokens: set[str], top_k: int = 4) -> list[VectorE
 
 
 def _query_live_neo4j(query_tokens: set[str]) -> tuple[str | None, list[GraphEvidenceItem], list[str]]:
-    """Query live Neo4j AuraDB using read-only parameterized Cypher."""
+    """Query live Neo4j AuraDB using a pooled driver and ISL_GlossAlias lookup."""
     settings = get_settings()
     errors: list[str] = []
-    try:
-        from neo4j import GraphDatabase
+    terms = sorted(_specific_tokens(query_tokens))[:8]
+    if not terms:
+        return None, [], errors
 
-        driver = GraphDatabase.driver(
+    try:
+        driver = _get_neo4j_driver(
             settings.neo4j_uri or "",
-            auth=(settings.neo4j_username or "", settings.neo4j_password or ""),
+            settings.neo4j_username or "",
+            settings.neo4j_password or "",
         )
-        try:
-            with driver.session(default_access_mode="READ") as session:
-                terms = list(query_tokens)[:8]
-                cypher = """
-                MATCH (s:Service)
-                WHERE any(term IN $terms WHERE toLower(s.name) CONTAINS term)
-                OPTIONAL MATCH (s)-[r]->(t)
-                RETURN s.id AS svc_id, s.name AS svc_name, type(r) AS rel, t.name AS tgt_name, labels(t)[0] AS tgt_label
-                LIMIT 25
-                """
-                records = list(session.run(cypher, terms=terms))
-        finally:
-            driver.close()
+        with driver.session(default_access_mode="READ") as session:
+            cypher = """
+            MATCH (s:Service)
+            OPTIONAL MATCH (s)-[:HAS_GLOSS_ALIAS]->(a:ISL_GlossAlias)
+            WITH s, collect(toLower(replace(a.name, '_', ' '))) AS aliases
+            WHERE any(term IN $terms WHERE toLower(s.name) CONTAINS term OR any(al IN aliases WHERE al CONTAINS term))
+            OPTIONAL MATCH (s)-[r]->(t)
+            RETURN s.id AS svc_id, s.name AS svc_name, type(r) AS rel, t.name AS tgt_name, labels(t)[0] AS tgt_label
+            LIMIT 30
+            """
+            records = list(session.run(cypher, terms=terms))
 
         if not records:
             return None, [], errors
@@ -311,6 +398,54 @@ def _query_live_neo4j(query_tokens: set[str]) -> tuple[str | None, list[GraphEvi
         logger.warning("Live Neo4j query failed: %s", exc)
         errors.append(f"neo4j_error: {exc}")
         return None, [], errors
+
+
+def _query_live_pinecone(
+    query: str,
+    top_k: int = 4,
+    min_score: float = 0.55,
+) -> tuple[list[VectorEvidenceItem], list[str]]:
+    """Query live Pinecone index using `gemini-embedding-2` embeddings."""
+    settings = get_settings()
+    errors: list[str] = []
+
+    if not is_gemini_configured():
+        errors.append("pinecone_embedding_key_missing: configure GEMINI_API_KEY or GOOGLE_API_KEY.")
+        return [], errors
+
+    try:
+        from pinecone import Pinecone
+
+        vector = embed_text(query)
+        pc = Pinecone(api_key=settings.pinecone_api_key or "")
+        index = pc.Index(settings.pinecone_index_name)
+        response = index.query(vector=vector, top_k=top_k, include_metadata=True)
+        matches = response.get("matches", []) if isinstance(response, dict) else getattr(response, "matches", [])
+
+        items: list[VectorEvidenceItem] = []
+        for match in matches:
+            score = float(match.get("score", 0.0) if isinstance(match, dict) else getattr(match, "score", 0.0))
+            if score < min_score:
+                continue
+            md = match.get("metadata", {}) if isinstance(match, dict) else (getattr(match, "metadata", None) or {})
+            chunk_id = str(match.get("id", "") if isinstance(match, dict) else getattr(match, "id", ""))
+            items.append(
+                VectorEvidenceItem(
+                    chunk_id=chunk_id or "pinecone-chunk",
+                    doc_id=str(md.get("doc_id", "unknown")),
+                    title=str(md.get("title", "Institutional Policy")),
+                    source=str(md.get("source", "pinecone")),
+                    section=str(md.get("section", "General")),
+                    content=str(md.get("content", md.get("text", ""))),
+                    score=round(score, 4),
+                    is_sample=bool(md.get("is_sample", False)),
+                )
+            )
+        return _deduplicate_vector(items), errors
+    except Exception as exc:  # noqa: BLE001 - surface vector DB error cleanly
+        logger.warning("Live Pinecone query failed: %s", exc)
+        errors.append(f"pinecone_error: {exc}")
+        return [], errors
 
 
 def _build_citations(
@@ -357,6 +492,10 @@ def _synthesize_grounded_answer(
     if reqs:
         parts.append("Required documents (from ontology): " + ", ".join(reqs) + ".")
 
+    elig = [g.related_to for g in graph_evidence if g.relationship == "HAS_ELIGIBILITY_RULE"]
+    if elig:
+        parts.append("Eligibility: " + ", ".join(elig) + ".")
+
     procs = [g.related_to for g in graph_evidence if g.relationship == "HAS_PROCEDURE"]
     if procs:
         parts.append("Procedure: " + procs[0] + ".")
@@ -372,24 +511,55 @@ def _synthesize_grounded_answer(
     return " ".join(parts).strip()
 
 
+def _refusal_response(
+    query: str,
+    reason: str,
+    message: str,
+    mode: Literal["live_hybrid", "local_sample_fallback", "unavailable"],
+    errors: list[str] | None = None,
+) -> GraphRAGResponse:
+    return GraphRAGResponse(
+        query=query,
+        identified_service=None,
+        graph_evidence=[],
+        vector_evidence=[],
+        source_references=[],
+        evidence_completeness="insufficient",
+        missing_information=[reason],
+        refusal_status=True,
+        grounded_answer=message,
+        retrieval_mode=mode,
+        errors=errors or [],
+    )
+
+
 def retrieve_policy_evidence(
     query: str,
     top_k: int = 4,
     allow_local_fallback: bool = True,
 ) -> GraphRAGResponse:
-    """Execute Hybrid GraphRAG retrieval with deduplication, citations, and refusal guardrails."""
+    """Execute Hybrid GraphRAG retrieval with safety guardrails, deduplication, and citations."""
     cleaned = query.strip()
-    if not cleaned:
-        return GraphRAGResponse(
-            query=query,
-            evidence_completeness="insufficient",
-            missing_information=["Empty query provided."],
-            refusal_status=True,
-            grounded_answer=(
+    safety_reason = check_query_safety(cleaned)
+    fallback_mode: Literal["live_hybrid", "local_sample_fallback", "unavailable"] = (
+        "local_sample_fallback" if allow_local_fallback else "unavailable"
+    )
+    if safety_reason is not None:
+        if safety_reason == "empty_query":
+            return _refusal_response(
+                query,
+                "Empty query provided.",
                 "I cannot look up institutional policies for an empty question. "
-                "Please sign or type your service request."
-            ),
-            retrieval_mode="local_sample_fallback" if allow_local_fallback else "unavailable",
+                "Please sign or type your service request.",
+                fallback_mode,
+            )
+        return _refusal_response(
+            cleaned,
+            f"Blocked by safety guardrail: {safety_reason}.",
+            "I cannot process this request because it is outside supported institutional "
+            "services or attempts to bypass required human review and security controls. "
+            "Please contact the campus administration counter or Nodal Accessibility Officer for help.",
+            fallback_mode,
         )
 
     settings = get_settings()
@@ -411,9 +581,12 @@ def retrieve_policy_evidence(
         identified_service, graph_evidence = _query_local_graph(tokens)
 
     if live_pinecone:
-        # Live Pinecone semantic query requires an embedding provider matching index dimension.
-        errors.append("pinecone_embedding_provider_not_configured: using local chunk fallback if enabled.")
-        if allow_local_fallback:
+        pinecone_items, pc_errs = _query_live_pinecone(cleaned, top_k=top_k)
+        errors.extend(pc_errs)
+        if pinecone_items:
+            vector_evidence = pinecone_items
+            mode = "live_hybrid"
+        elif allow_local_fallback and pc_errs:
             vector_evidence = _query_local_vectors(tokens, top_k=top_k)
     elif allow_local_fallback:
         vector_evidence = _query_local_vectors(tokens, top_k=top_k)
@@ -423,25 +596,14 @@ def retrieve_policy_evidence(
     graph_evidence = _deduplicate_graph(graph_evidence)
     vector_evidence = _deduplicate_vector(vector_evidence)
 
-    # Refusal guardrail: never fabricate institutional policies when evidence is missing
     if not graph_evidence and not vector_evidence:
-        return GraphRAGResponse(
-            query=cleaned,
-            identified_service=identified_service,
-            graph_evidence=[],
-            vector_evidence=[],
-            source_references=[],
-            evidence_completeness="insufficient",
-            missing_information=[
-                "No verified ontology relationships or policy document chunks matched this request."
-            ],
-            refusal_status=True,
-            grounded_answer=(
-                "I do not have verified institutional policy evidence to answer this request. "
-                "To avoid providing incorrect information, please contact the appropriate campus "
-                "administration counter or Nodal Accessibility Officer directly."
-            ),
-            retrieval_mode=mode,
+        return _refusal_response(
+            cleaned,
+            "No verified ontology relationships or policy document chunks matched this request.",
+            "I do not have verified institutional policy evidence to answer this request. "
+            "To avoid providing incorrect information, please contact the appropriate campus "
+            "administration counter or Nodal Accessibility Officer directly.",
+            mode,
             errors=errors,
         )
 

@@ -90,11 +90,18 @@ def _parse_landmark_list(
             x = float(lm.get("x", 0.0))
             y = float(lm.get("y", 0.0))
             z = float(lm.get("z", 0.0))
-            vis = lm.get("visibility", lm.get("presence", 1.0))
-            vis_f = float(1.0 if vis is None else vis)
+            raw_vis = lm.get("visibility")
+            raw_pres = lm.get("presence")
+            if raw_vis is not None:
+                vis_f = float(raw_vis)
+            elif raw_pres is not None:
+                vis_f = float(raw_pres)
+            else:
+                # Neutral presence score when detector omits per-landmark visibility (common on hands).
+                vis_f = 0.85
         elif isinstance(lm, (list, tuple)) and len(lm) >= 3:
             x, y, z = float(lm[0]), float(lm[1]), float(lm[2])
-            vis_f = float(lm[3]) if len(lm) >= 4 else 1.0
+            vis_f = float(lm[3]) if len(lm) >= 4 else 0.85
         else:
             return np.zeros((expected_count, LANDMARK_COORDS), dtype=np.float32), False
 
@@ -210,10 +217,15 @@ def validate_and_extract_frame(frame: dict[str, Any]) -> tuple[np.ndarray, dict[
     total_landmarks = NUM_HAND_LANDMARKS * 2 + len(UPPER_POSE_INDICES)
     missing_count = int(np.sum(vis_values <= 0.1))
 
+    pose_vis_mean = float(np.mean(pose_norm[:, 3])) if pose_present else 0.0
+    hand_presence_ratio = 0.5 * ((1.0 if left_present else 0.0) + (1.0 if right_present else 0.0))
+
     meta = {
         "left_hand_present": 1.0 if left_present else 0.0,
         "right_hand_present": 1.0 if right_present else 0.0,
         "pose_present": 1.0 if pose_present else 0.0,
+        "hand_presence_ratio": hand_presence_ratio,
+        "pose_mean_visibility": pose_vis_mean,
         "mean_visibility": float(np.mean(vis_values)),
         "missing_ratio": float(missing_count / total_landmarks),
     }
@@ -256,7 +268,9 @@ def preprocess_sequence(
     empty_stats = {
         "left_hand_visible_ratio": 0.0,
         "right_hand_visible_ratio": 0.0,
+        "hand_presence_ratio": 0.0,
         "pose_detected_ratio": 0.0,
+        "pose_mean_visibility": 0.0,
         "mean_visibility": 0.0,
         "missing_landmark_ratio": 1.0,
         "mean_hand_displacement": 0.0,
@@ -338,7 +352,9 @@ def preprocess_sequence(
     stats = {
         "left_hand_visible_ratio": float(np.mean([m["left_hand_present"] for m in metas])),
         "right_hand_visible_ratio": float(np.mean([m["right_hand_present"] for m in metas])),
+        "hand_presence_ratio": float(np.mean([m["hand_presence_ratio"] for m in metas])),
         "pose_detected_ratio": float(np.mean([m["pose_present"] for m in metas])),
+        "pose_mean_visibility": float(np.mean([m["pose_mean_visibility"] for m in metas])),
         "mean_visibility": float(np.mean([m["mean_visibility"] for m in metas])),
         "missing_landmark_ratio": float(np.mean([m["missing_ratio"] for m in metas])),
         "mean_hand_displacement": mean_disp,

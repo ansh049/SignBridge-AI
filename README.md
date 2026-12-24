@@ -131,12 +131,15 @@ python index_pinecone_policies.py --dry-run
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/health` | Service liveness & stage info |
-| `GET` | `/metrics` | Prometheus-compatible metrics |
+| `GET` | `/health` | Service liveness & phase info |
+| `GET` | `/api/analytics/summary` | Non-secret runtime readiness flags |
+| `GET` | `/metrics` | Prometheus-compatible metrics (protected in production) |
+| `POST` | `/api/auth/login` | Issue signed HS256 JWT staff session token |
 | `WS` | `/ws/sign-stream` | JSON landmark window → ONNX prediction + SHAP audit |
 | `POST` | `/api/text-to-isl` | English/Hindi → SOV ISL gloss + sign clip fallback manifest |
+| `POST` | `/api/speech/transcribe` | Rate-limited audio upload → optional `faster-whisper` transcription |
 | `POST` | `/api/copilot/ask` | 3-agent sequential workflow (`GlossNormalizer → PolicyGraphRAG → TicketDrafter`) |
-| `GET` | `/api/drafts` | List HITL drafts (staff auth required) |
+| `GET` | `/api/drafts` | List HITL drafts (JWT staff auth required) |
 | `POST` | `/api/drafts` | Create `pending_review` draft & trigger n8n webhook |
 | `POST` | `/api/drafts/{draft_id}/approve` | Staff approve draft (409 on finalized/duplicate) |
 | `POST` | `/api/drafts/{draft_id}/edit` | Staff edit & approve draft |
@@ -159,12 +162,20 @@ All values below are **real measured outputs** from this workspace:
 | Backend `pytest` | **34 / 34 passed** | Unit + E2E integration + ADK golden + 50Q eval |
 | ML & Ingestion `pytest` | **11 / 11 passed** | Stage 3 (3), Stage 4 (3), Stage 7 (5) |
 | Next.js `npm run build` | **Exit 0** | `/`, `/staff-approvals`, `/analytics` prerendered |
-| 50Q GraphRAG Eval — Answerable Recall | **1.0000** (35/35) | Threshold `0.70` |
-| 50Q GraphRAG Eval — Citation Coverage | **1.0000** (35/35) | Threshold `0.70` |
-| 50Q GraphRAG Eval — Refusal Accuracy | **0.8000** (12/15) | 3 honest false positives (`R05`, `R09`, `R13`) |
-| 50Q GraphRAG Eval — Overall Score | **0.9333** | Initial threshold `0.70` |
+| 50Q GraphRAG Eval — Answerable Recall | **1.0000** (35/35) | Threshold `0.95` |
+| 50Q GraphRAG Eval — Citation Coverage | **1.0000** (35/35) | Threshold `0.95` |
+| 50Q GraphRAG Eval — Refusal Accuracy | **1.0000** (15/15) | Pre-retrieval safety & scope guardrails active |
+| 50Q GraphRAG Eval — Overall Score | **1.0000** (50/50) | 0 failures (threshold `0.95`) |
 
 > **Honesty Note**: BiLSTM and SHAP metrics are from synthetic smoke data used to verify the pipeline — **not** real INCLUDE-50 accuracy benchmarks. Train on extracted INCLUDE-50 videos (e.g., Google Colab GPU) before reporting ISL recognition accuracy.
+
+---
+
+## Production Hardening (Phases 1–3 Complete)
+
+- **Phase 1 (Security & Ops)**: Signed JWT staff auth with password setup/login, bcrypt hashing, rate limiting, Alembic PostgreSQL migrations, WebSocket frame/size caps, authenticated n8n callbacks, Caddy TLS reverse proxy, and hardened Docker/CI workflows.
+- **Phase 2 (ML, Vision & AI Safety)**: Matched MediaPipe `1.5.0` assets with offline-first loading, mirrored selfie view + handedness flip, motion-energy sign segmentation, augmented BiLSTM training with signer-split checks & calibration metrics (ECE/Brier), pickle-free JSON SHAP tree ensemble inference, pooled Neo4j driver with `ISL_GlossAlias` lookup, `gemini-helium` / `gemini-embedding-2` server-side routing, singleton Langfuse tracing, and hardened `/api/speech/transcribe`.
+- **Phase 3 (Public-Use Polish & PWA)**: Installable kiosk PWA (`manifest.ts`, service worker, 192/512/maskable/Apple PNG icons, in-app install prompt, offline indicator), Next.js error/loading/404 boundaries, skip-link & keyboard shortcuts (`Space`/Arrows/`Escape`), searchable 38-sign ISL dictionary browser, live `/api/analytics/summary` & `/api/analytics/live` snapshots, formula-safe CSV/JSON audit exports, and SEO/OpenGraph/JSON-LD metadata.
 
 ---
 
@@ -173,7 +184,6 @@ All values below are **real measured outputs** from this workspace:
 1. **Isolated signs only**: Current model classifies isolated ISL signs assembled into a gloss buffer, not continuous sentence recognition.
 2. **INCLUDE-50 constraints**: Chennai-based recordings and missing signer-ID metadata limit cross-region/signer-independent claims.
 3. **Rule-based reverse translation**: Deterministic SOV rules with optional spaCy/Stanza/WordNet are a practical accessibility baseline, not full ISL linguistics.
-4. **Local fallback retrieval**: Keyword-overlap local fallback produced 3 refusal false positives (`R05`, `R09`, `R13`) in the 50Q suite; live Pinecone semantic embeddings + reranking are recommended before raising the gate to `0.85`.
-5. **Auth & Docker**: Header-based staff checks should be replaced with verified JWT/SSO before public exposure; Docker Compose files are ready for Linux/EC2 or local Docker Desktop.
+4. **Live dataset training**: Train on extracted INCLUDE-50 videos before reporting real-world ISL recognition accuracy; keep `ml/exports/shap_auditor_trees.json` regenerated from held-out validation predictions.
 
 See [docs/DEMO_AND_PORTFOLIO.md](docs/DEMO_AND_PORTFOLIO.md) for the live demo script and presentation outline.

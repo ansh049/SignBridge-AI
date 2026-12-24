@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ArrowRight, Check, Copy, Languages, Mic, MicOff } from "lucide-react";
+import { IslDictionaryDrawer } from "@/components/IslDictionaryDrawer";
 import { IslVideoPlayer } from "@/components/IslVideoPlayer";
 import { translateTextToIsl } from "@/lib/api";
 import type { TextToIslResponse, TranslationLanguageCode } from "@/lib/types";
@@ -202,6 +203,12 @@ export function TextToIslPanel() {
       <IslVideoPlayer
         sentence={result?.source_text ?? ""}
         signItems={result?.sign_items ?? []}
+      />
+
+      <IslDictionaryDrawer
+        onSelectGloss={(word) => {
+          setText((prev) => (prev.trim() ? `${prev.trim()} ${word}` : word));
+        }}
       />
 
       {result && (

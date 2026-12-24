@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { ArrowRight, CheckCircle2, X } from "lucide-react";
 import type { CitationRef, TicketDraftResult } from "@/lib/types";
 
@@ -25,6 +26,15 @@ export function HitlDraftModal({
   onClose,
   onSubmit,
 }: HitlDraftModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (

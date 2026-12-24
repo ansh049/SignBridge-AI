@@ -1,27 +1,47 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Download,
   FileText,
+  KeyRound,
+  LogOut,
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   XCircle,
 } from "lucide-react";
 import { AccessibilityControls } from "@/components/AccessibilityControls";
 import { SiteHeader } from "@/components/SiteHeader";
-import { createHitlDraft, decideDraft, fetchDrafts } from "@/lib/api";
+import {
+  createHitlDraft,
+  decideDraft,
+  fetchDrafts,
+  fetchStaffAuthStatus,
+  loginStaff,
+  logoutStaff,
+  setupStaffAdmin,
+  type StaffAuthStatus,
+  type StaffSession,
+} from "@/lib/api";
 import type { HitlDraft } from "@/lib/types";
 
 type StatusFilter = "all" | "pending_review" | "approved" | "rejected";
 
 export default function StaffApprovalsPage() {
+  const [authStatus, setAuthStatus] = useState<StaffAuthStatus | null>(null);
+  const [session, setSession] = useState<StaffSession | null>(null);
   const [staffId, setStaffId] = useState("OFF-101");
-  const [staffRole, setStaffRole] = useState("officer");
+  const [staffRole, setStaffRole] = useState<"officer" | "staff" | "admin">("officer");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+
   const [drafts, setDrafts] = useState<HitlDraft[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [comments, setComments] = useState<Record<string, string>>({});
@@ -32,11 +52,11 @@ export default function StaffApprovalsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
-  const loadQueue = useCallback(async () => {
+  const loadQueue = useCallback(async (token: string) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchDrafts(staffId, staffRole);
+      const data = await fetchDrafts(token);
       setDrafts(data);
       setLoaded(true);
       if (data.length > 0) {
@@ -47,13 +67,95 @@ export default function StaffApprovalsPage() {
         setSelectedId(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load approval queue.");
+      const msg = err instanceof Error ? err.message : "Failed to load approval queue.";
+      setError(msg);
+      if (/expired|revoked|required|signature/i.test(msg)) {
+        setSession(null);
+        setLoaded(false);
+      }
     } finally {
       setLoading(false);
     }
-  }, [staffId, staffRole]);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchStaffAuthStatus()
+      .then((status) => {
+        if (!active) return;
+        setAuthStatus(status);
+        if (status.default_admin_id) {
+          setStaffId(status.default_admin_id);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setError("Could not reach staff authentication service.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSetup = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (password.length < 8) {
+      setError("Choose a password with at least 8 characters.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      const created = await setupStaffAdmin(staffId.trim(), password);
+      setSession(created);
+      setPassword("");
+      setConfirmPassword("");
+      setAuthStatus({
+        configured: true,
+        setup_required: false,
+        source: "memory",
+        default_admin_id: created.staff_id,
+      });
+      await loadQueue(created.access_token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Initial setup failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setAuthBusy(true);
+    try {
+      const signedIn = await loginStaff(staffId.trim(), staffRole, password);
+      setSession(signedIn);
+      setPassword("");
+      await loadQueue(signedIn.access_token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign-in failed.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    const token = session?.access_token;
+    setSession(null);
+    setDrafts([]);
+    setSelectedId(null);
+    setLoaded(false);
+    setError(null);
+    await logoutStaff(token);
+  };
 
   const handleSeedSample = async () => {
+    if (!session) return;
     setSeeding(true);
     setError(null);
     try {
@@ -72,7 +174,7 @@ export default function StaffApprovalsPage() {
           { ref_id: "V1", title: "SAMPLE SOP: Bonafide Certificate Request" },
         ],
       });
-      await loadQueue();
+      await loadQueue(session.access_token);
       setSelectedId(created.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create sample request.");
@@ -82,13 +184,17 @@ export default function StaffApprovalsPage() {
   };
 
   const handleDecision = async (draftId: string, action: "approve" | "reject") => {
+    if (!session) return;
     setError(null);
     try {
-      await decideDraft(draftId, action, staffId, staffRole, {
-        comment: comments[draftId] ?? "",
-      });
+      await decideDraft(
+        draftId,
+        action,
+        { comment: comments[draftId] ?? "" },
+        session.access_token
+      );
       setComments((prev) => ({ ...prev, [draftId]: "" }));
-      await loadQueue();
+      await loadQueue(session.access_token);
       setSelectedId(draftId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Decision failed.");
@@ -147,7 +253,7 @@ export default function StaffApprovalsPage() {
     <div className="min-h-screen">
       <SiteHeader />
 
-      <main className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8">
+      <main id="main-content" className="mx-auto max-w-7xl px-5 pb-20 pt-10 sm:px-8">
         {/* Page Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6 dark:border-slate-800">
           <div className="max-w-2xl">
@@ -158,8 +264,8 @@ export default function StaffApprovalsPage() {
               Staff Approval Queue
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              Inspect queued service drafts, verify required documents, and record an approve or
-              reject decision with a timestamped audit trail.
+              Sign in with verified staff credentials to inspect queued service drafts and record
+              approve or reject decisions with a timestamped audit trail.
             </p>
           </div>
           <AccessibilityControls />
@@ -191,51 +297,6 @@ export default function StaffApprovalsPage() {
           ))}
         </section>
 
-        {/* Auth & Actions Bar */}
-        <section className="studio-panel mt-6 flex flex-wrap items-end gap-3 rounded-2xl p-5">
-          <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-            Staff ID
-            <input
-              value={staffId}
-              onChange={(e) => setStaffId(e.target.value)}
-              className="mt-1.5 block h-10 w-36 rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-            />
-          </label>
-          <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-            Role
-            <select
-              value={staffRole}
-              onChange={(e) => setStaffRole(e.target.value)}
-              className="mt-1.5 block h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-            >
-              <option value="officer">Officer</option>
-              <option value="staff">Staff</option>
-              <option value="admin">Admin</option>
-            </select>
-          </label>
-
-          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            <button
-              type="button"
-              onClick={() => void handleSeedSample()}
-              disabled={seeding}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {seeding ? "Adding…" : "Add Sample Draft"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void loadQueue()}
-              disabled={loading}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-amber-600 px-5 text-xs font-semibold text-white transition hover:bg-amber-700 active:scale-[0.98] disabled:opacity-55 whitespace-nowrap shrink-0"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              {loading ? "Loading…" : "Load Queue"}
-            </button>
-          </div>
-        </section>
-
         {error && (
           <div
             role="alert"
@@ -245,8 +306,220 @@ export default function StaffApprovalsPage() {
           </div>
         )}
 
+        {/* Unauthenticated: First-Run Setup or Staff Sign-In */}
+        {!session && (
+          <section className="studio-panel mx-auto mt-8 max-w-md rounded-2xl p-6 sm:p-7">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
+                {authStatus?.setup_required ? (
+                  <ShieldCheck className="h-5 w-5" />
+                ) : (
+                  <KeyRound className="h-5 w-5" />
+                )}
+              </div>
+              <div>
+                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  {authStatus?.setup_required
+                    ? "First-Run Admin Setup"
+                    : "Staff Officer Sign-In"}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {authStatus?.setup_required
+                    ? "Claim the initial officer password to protect the approval queue."
+                    : "Signed session tokens stay in memory only and expire automatically."}
+                </p>
+              </div>
+            </div>
+
+            {authStatus === null ? (
+              <div className="mt-6 space-y-3">
+                <div className="h-10 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800" />
+                <div className="h-10 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800" />
+              </div>
+            ) : authStatus.setup_required ? (
+              <form onSubmit={(e) => void handleSetup(e)} className="mt-6 space-y-4">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Admin Staff ID
+                  <input
+                    required
+                    value={staffId}
+                    onChange={(e) => setStaffId(e.target.value)}
+                    placeholder="OFF-ADMIN"
+                    autoComplete="username"
+                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Create Password (min 8 characters)
+                  <input
+                    required
+                    type="password"
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Confirm Password
+                  <input
+                    required
+                    type="password"
+                    minLength={8}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-amber-600 px-5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-55"
+                >
+                  {authBusy ? "Saving…" : "Set Admin Password & Open Queue"}
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={(e) => void handleLogin(e)} className="mt-6 space-y-4">
+                <div className="grid grid-cols-3 gap-3">
+                  <label className="col-span-2 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Staff ID
+                    <input
+                      required
+                      value={staffId}
+                      onChange={(e) => setStaffId(e.target.value)}
+                      autoComplete="username"
+                      className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Role
+                    <select
+                      value={staffRole}
+                      onChange={(e) =>
+                        setStaffRole(e.target.value as "officer" | "staff" | "admin")
+                      }
+                      className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    >
+                      <option value="officer">Officer</option>
+                      <option value="staff">Staff</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  </label>
+                </div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Passcode
+                  <input
+                    required
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-amber-600 px-5 text-xs font-semibold text-white transition hover:bg-amber-700 disabled:opacity-55"
+                >
+                  {authBusy ? "Verifying…" : "Sign In & Load Queue"}
+                </button>
+              </form>
+            )}
+          </section>
+        )}
+
+        {/* Authenticated Session Bar */}
+        {session && (
+          <section className="studio-panel mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
+              <div className="text-xs">
+                <p className="font-semibold text-slate-900 dark:text-white">
+                  Signed in as <span className="font-mono">{session.staff_id}</span>
+                </p>
+                <p className="capitalize text-slate-500 dark:text-slate-400">
+                  Role: {session.role} · Session expires{" "}
+                  {new Date(session.expires_at * 1000).toLocaleTimeString()}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSeedSample()}
+                disabled={seeding}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {seeding ? "Adding…" : "Add Sample Draft"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const csvCell = (val: string) => {
+                    const safe = /^[=+\-@\t\r]/.test(val) ? `'${val}` : val;
+                    return `"${safe.replaceAll('"', '""')}"`;
+                  };
+                  const headers = ["ID", "Service", "Status", "Description", "Documents", "Created At", "Audit Events"];
+                  const rows = filteredDrafts.map((d) =>
+                    [
+                      d.id,
+                      d.draft_content.service_type ?? "",
+                      d.status,
+                      d.draft_content.description ?? "",
+                      (d.draft_content.required_documents ?? []).join("; "),
+                      d.created_at,
+                      String(d.audit_events.length),
+                    ]
+                      .map(csvCell)
+                      .join(",")
+                  );
+                  const blob = new Blob([[headers.map(csvCell).join(","), ...rows].join("\n")], {
+                    type: "text/csv;charset=utf-8",
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = "signbridge-hitl-audit.csv";
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                disabled={filteredDrafts.length === 0}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadQueue(session.access_token)}
+                disabled={loading}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-amber-600 px-4 text-xs font-semibold text-white transition hover:bg-amber-700 active:scale-[0.98] disabled:opacity-55 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                {loading ? "Refreshing…" : "Refresh"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-white"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* Loading skeleton */}
-        {loading && (
+        {session && loading && (
           <div className="mt-6 grid gap-6 lg:grid-cols-12" aria-busy="true">
             <div className="studio-panel space-y-3 rounded-2xl p-5 lg:col-span-4">
               <div className="h-12 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
@@ -260,22 +533,8 @@ export default function StaffApprovalsPage() {
           </div>
         )}
 
-        {/* Pre-load state */}
-        {!loading && !loaded && (
-          <div className="studio-panel mt-6 flex flex-col items-center rounded-2xl p-12 text-center">
-            <Clock className="h-8 w-8 text-amber-600/80 dark:text-amber-400/80" />
-            <h2 className="mt-4 font-display text-lg font-bold text-slate-900 dark:text-white">
-              Load the queue to start reviewing
-            </h2>
-            <p className="mt-1.5 max-w-md text-sm leading-relaxed text-slate-500 dark:text-slate-400">
-              Click &ldquo;Load Queue&rdquo; to inspect submitted drafts, or click &ldquo;Add
-              Sample Draft&rdquo; to test the full approval workflow immediately.
-            </p>
-          </div>
-        )}
-
         {/* Empty queue state */}
-        {!loading && loaded && drafts.length === 0 && (
+        {session && !loading && loaded && drafts.length === 0 && (
           <div className="studio-panel mt-6 flex flex-col items-center rounded-2xl border-dashed p-12 text-center">
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
               No drafts waiting for review
@@ -305,7 +564,7 @@ export default function StaffApprovalsPage() {
         )}
 
         {/* Split Review Console */}
-        {!loading && loaded && drafts.length > 0 && (
+        {session && !loading && loaded && drafts.length > 0 && (
           <section className="mt-6 space-y-4">
             {/* Filters & Search */}
             <div className="flex flex-wrap items-center justify-between gap-4">

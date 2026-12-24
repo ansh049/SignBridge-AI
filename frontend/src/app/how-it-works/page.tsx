@@ -115,7 +115,7 @@ export default function HowItWorksPage() {
     <div className="min-h-screen">
       <SiteHeader />
 
-      <main className="mx-auto max-w-6xl px-5 pb-20 pt-10 sm:px-8">
+      <main id="main-content" className="mx-auto max-w-6xl px-5 pb-20 pt-10 sm:px-8">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6 dark:border-slate-800">
           <div className="max-w-2xl">

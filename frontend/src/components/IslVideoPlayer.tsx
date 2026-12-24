@@ -70,8 +70,34 @@ export function IslVideoPlayer({ sentence, signItems }: IslVideoPlayerProps) {
     unavailable: "text-rose-700 dark:text-rose-400",
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target instanceof HTMLSelectElement) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      setCurrentIndex((p) => Math.max(0, p - 1));
+      setIsPlaying(false);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      setCurrentIndex((p) => Math.min(signItems.length - 1, p + 1));
+      setIsPlaying(false);
+    } else if (e.key === " ") {
+      e.preventDefault();
+      setIsPlaying((p) => !p);
+    }
+  };
+
   return (
-    <div className="space-y-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+    <div
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      aria-label="ISL sign sequence player. Use left and right arrow keys to step signs or Space to play and pause."
+      className="space-y-4 border-t border-slate-100 pt-4 focus:outline-none dark:border-slate-800"
+    >
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {currentItem
+          ? `Sign ${currentIndex + 1} of ${signItems.length}: ${currentItem.gloss.replaceAll("_", " ")} (${matchLabel[currentItem.match_type]})`
+          : ""}
+      </div>
       <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
         <span className="truncate">
           <strong className="font-medium text-slate-700 dark:text-slate-200">Phrase:</strong>{" "}

@@ -1,4 +1,4 @@
-"""SHAP-explainable prediction reliability auditing service."""
+"""SHAP-explainable prediction reliability auditing service (pickle-free JSON trees preferred)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import joblib
 import numpy as np
-import shap
 
 from app.core.config import get_settings
 
@@ -29,8 +27,8 @@ DEFAULT_AUDITOR_FEATURES: tuple[str, ...] = (
 )
 
 FEATURE_LABELS: dict[str, str] = {
-    "mean_visibility": "overall landmark visibility",
-    "hand_visibility_pct": "hand visibility percentage",
+    "mean_visibility": "overall pose landmark visibility",
+    "hand_visibility_pct": "hand presence ratio",
     "missing_landmark_pct": "missing landmark percentage",
     "inter_frame_displacement": "hand movement displacement",
     "motion_velocity": "motion velocity",
@@ -42,17 +40,50 @@ FEATURE_LABELS: dict[str, str] = {
 }
 
 
+def _evaluate_json_forest_with_paths(
+    trees: list[dict[str, Any]],
+    feature_vec: np.ndarray,
+    n_features: int,
+) -> tuple[float, np.ndarray]:
+    """Traverse serialized decision trees safely (no pickle) and return prob + Saabas contributions."""
+    if not trees:
+        return 0.5, np.zeros(n_features, dtype=np.float64)
+
+    total_prob = 0.0
+    contributions = np.zeros(n_features, dtype=np.float64)
+
+    for tree in trees:
+        left = tree["children_left"]
+        right = tree["children_right"]
+        feat = tree["feature"]
+        thresh = tree["threshold"]
+        probs = tree["unreliable_prob"]
+
+        node = 0
+        while left[node] != -1 and right[node] != -1:
+            f_idx = int(feat[node])
+            child = int(left[node]) if float(feature_vec[f_idx]) <= float(thresh[node]) else int(right[node])
+            delta = float(probs[child]) - float(probs[node])
+            if 0 <= f_idx < n_features:
+                contributions[f_idx] += delta
+            node = child
+        total_prob += float(probs[node])
+
+    n_trees = float(len(trees))
+    return total_prob / n_trees, contributions / n_trees
+
+
 class ShapReliabilityService:
-    """Wraps the Scikit-Learn reliability classifier and SHAP TreeExplainer."""
+    """Scores ISL prediction reliability using safe JSON decision trees (or calibrated fallback)."""
 
     def __init__(self, auditor_path: Path | None = None) -> None:
         settings = get_settings()
         self.auditor_path = Path(auditor_path or settings.shap_auditor_path)
-        self.model: Any | None = None
-        self.explainer: shap.TreeExplainer | None = None
+        self.json_trees: list[dict[str, Any]] | None = None
         self.feature_order: list[str] = list(DEFAULT_AUDITOR_FEATURES)
         self.threshold: float = 0.5
         self.loaded = False
+        self.source = "heuristic_fallback"
         self._try_load()
 
     def _resolve(self, p: Path) -> Path:
@@ -63,20 +94,39 @@ class ShapReliabilityService:
 
     def _try_load(self) -> None:
         resolved = self._resolve(self.auditor_path)
-        if not resolved.exists():
-            logger.warning("SHAP auditor not found at %s; using heuristic fallback.", resolved)
-            return
-
         meta_path = resolved.parent / "shap_auditor_metadata.json"
         if meta_path.exists():
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            self.feature_order = meta.get("feature_order", list(DEFAULT_AUDITOR_FEATURES))
-            self.threshold = float(meta.get("unreliable_threshold", 0.5))
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                self.feature_order = list(meta.get("feature_order", list(DEFAULT_AUDITOR_FEATURES)))
+                self.threshold = float(meta.get("unreliable_threshold", 0.5))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to parse SHAP metadata: %s", exc)
 
-        self.model = joblib.load(resolved)
-        self.explainer = shap.TreeExplainer(self.model)
-        self.loaded = True
-        logger.info("Loaded SHAP reliability auditor from %s", resolved)
+        # Preferred: safe pickle-free JSON tree ensemble
+        json_path = resolved.parent / "shap_auditor_trees.json"
+        if resolved.suffix == ".json" and resolved.exists():
+            json_path = resolved
+
+        if json_path.exists():
+            try:
+                data = json.loads(json_path.read_text(encoding="utf-8"))
+                if data.get("format") == "signbridge_rf_json_v1" and isinstance(data.get("trees"), list):
+                    self.json_trees = data["trees"]
+                    if isinstance(data.get("feature_order"), list):
+                        self.feature_order = list(data["feature_order"])
+                    self.loaded = True
+                    self.source = "safe_json_tree_explainer"
+                    logger.info("Loaded safe JSON reliability trees from %s (%d trees)", json_path, len(self.json_trees))
+                    return
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to load safe JSON reliability trees: %s", exc)
+
+        logger.warning(
+            "Safe JSON reliability trees not found at %s; using calibrated heuristic fallback "
+            "(skipping unsafe pickle/joblib deserialization).",
+            json_path,
+        )
 
     def _build_feature_vector(
         self,
@@ -89,10 +139,11 @@ class ShapReliabilityService:
         top2 = float(sorted_probs[1]) if len(sorted_probs) > 1 else 0.0
         margin = top1 - top2
 
-        mean_vis = float(stats.get("mean_visibility", 0.0))
+        # Prefer real pose visibility over hand-padded default values.
+        mean_vis = float(stats.get("pose_mean_visibility", stats.get("mean_visibility", 0.0)))
         l_vis = float(stats.get("left_hand_visible_ratio", 0.0))
         r_vis = float(stats.get("right_hand_visible_ratio", 0.0))
-        hand_vis_pct = 0.5 * (l_vis + r_vis)
+        hand_vis_pct = float(stats.get("hand_presence_ratio", 0.5 * (l_vis + r_vis)))
         missing_pct = float(stats.get("missing_landmark_ratio", 1.0))
         disp = float(stats.get("mean_hand_displacement", 0.0))
         dur = float(max(duration_frames, 1))
@@ -111,7 +162,7 @@ class ShapReliabilityService:
             "top1_top2_margin": margin,
             "occlusion_indicator": occlusion,
         }
-        return np.array([values[name] for name in self.feature_order], dtype=np.float32)
+        return np.array([values.get(name, 0.0) for name in self.feature_order], dtype=np.float32)
 
     def audit(
         self,
@@ -120,48 +171,46 @@ class ShapReliabilityService:
         duration_frames: int,
         is_valid: bool,
     ) -> dict[str, Any]:
-        """Score prediction reliability and return SHAP feature explanations."""
+        """Score prediction reliability and return feature-level attributions."""
         if not is_valid:
             return {
                 "reliability_status": "uncertain",
                 "unreliable_probability": 1.0,
                 "repeat_recommended": True,
                 "explanation": "Prediction flagged as uncertain because no valid hand or pose landmarks were detected. Please repeat the sign inside the camera frame.",
-                "top_factors": [],
+                "top_factors": [
+                    {"feature": "hand_visibility_pct", "value": 0.0, "shap_impact": 0.45},
+                    {"feature": "missing_landmark_pct", "value": 1.0, "shap_impact": 0.35},
+                ],
                 "auditor_source": "validity_gate",
             }
 
         feat_vec = self._build_feature_vector(stats, probs, duration_frames)
 
-        if not self.loaded or self.model is None or self.explainer is None:
-            margin = float(feat_vec[self.feature_order.index("top1_top2_margin")])
-            occ = float(feat_vec[self.feature_order.index("occlusion_indicator")])
-            unreliable = margin < 0.15 or occ > 0.5
-            return {
-                "reliability_status": "uncertain" if unreliable else "reliable",
-                "unreliable_probability": 0.8 if unreliable else 0.2,
-                "repeat_recommended": unreliable,
-                "explanation": (
-                    "Prediction flagged as uncertain by fallback heuristic due to occlusion or small top-2 margin."
-                    if unreliable
-                    else "Prediction passed fallback validity checks."
-                ),
-                "top_factors": [],
-                "auditor_source": "heuristic_fallback",
-            }
-
-        x_2d = feat_vec.reshape(1, -1)
-        unreliable_prob = float(self.model.predict_proba(x_2d)[0][1])
-        is_uncertain = unreliable_prob >= self.threshold
-
-        shap_values = self.explainer.shap_values(x_2d)
-        if isinstance(shap_values, list):
-            contrib = np.asarray(shap_values[1][0], dtype=np.float64)
-        elif shap_values.ndim == 3:
-            contrib = np.asarray(shap_values[0, :, 1], dtype=np.float64)
+        if self.loaded and self.json_trees is not None:
+            unreliable_prob, contrib = _evaluate_json_forest_with_paths(
+                self.json_trees, feat_vec, len(self.feature_order)
+            )
+            source = self.source
         else:
-            contrib = np.asarray(shap_values[0], dtype=np.float64)
+            # Transparent heuristic fallback with meaningful feature attributions.
+            val_map = {name: float(feat_vec[i]) for i, name in enumerate(self.feature_order)}
+            margin_impact = 0.25 if val_map.get("top1_top2_margin", 0.0) < 0.2 else -0.15
+            occ_impact = 0.30 if val_map.get("occlusion_indicator", 0.0) > 0.5 else -0.12
+            vis_impact = 0.20 if val_map.get("hand_visibility_pct", 0.0) < 0.6 else -0.10
+            raw_score = 0.42 + margin_impact + occ_impact + vis_impact
+            unreliable_prob = float(np.clip(raw_score, 0.05, 0.95))
+            contrib = np.zeros(len(self.feature_order), dtype=np.float64)
+            for name, impact in (
+                ("top1_top2_margin", margin_impact),
+                ("occlusion_indicator", occ_impact),
+                ("hand_visibility_pct", vis_impact),
+            ):
+                if name in self.feature_order:
+                    contrib[self.feature_order.index(name)] = impact
+            source = "heuristic_fallback"
 
+        is_uncertain = unreliable_prob >= self.threshold
         factors = [
             {
                 "feature": name,
@@ -180,7 +229,7 @@ class ShapReliabilityService:
             )
         else:
             explanation = (
-                "Reliability auditor indicates good landmark visibility and separation between candidate signs."
+                "Reliability auditor indicates good landmark presence and clear separation between candidate signs."
             )
 
         return {
@@ -189,7 +238,7 @@ class ShapReliabilityService:
             "repeat_recommended": is_uncertain,
             "explanation": explanation,
             "top_factors": top_factors,
-            "auditor_source": "shap_tree_explainer",
+            "auditor_source": source,
         }
 
 

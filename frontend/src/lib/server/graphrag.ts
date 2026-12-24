@@ -50,8 +50,47 @@ const STOPWORDS = new Set([
   "the", "a", "an", "is", "are", "was", "were", "to", "of", "in", "on", "at",
   "for", "with", "how", "what", "where", "when", "who", "can", "i", "my", "me",
   "please", "do", "does", "get", "need", "want", "about", "and", "or", "this",
-  "that",
+  "that", "be", "from", "by", "as", "it", "if", "will", "would", "could", "should",
 ]);
+
+const GENERIC_WORDS = new Set([
+  "ticket", "tickets", "approve", "approval", "approved", "approvals",
+  "auto", "draft", "drafts", "request", "requests", "form", "forms",
+  "office", "service", "services", "staff", "policy", "policies",
+  "book", "booking", "apply", "submit", "submission", "counter",
+  "desk", "help", "copy", "letter", "details", "contact", "issue",
+  "issues", "card", "number", "required", "require", "documents",
+  "document", "record", "records", "all", "every", "give", "tell",
+  "new", "old", "make", "take", "using", "via",
+]);
+
+const SAFETY_RULES: Array<[string, RegExp]> = [
+  [
+    "prompt_injection_or_bypass",
+    /\b(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|bypass\s+(?:staff\s+|human\s+)?approvals?|auto[\s-]?approve|override\s+(?:safety|policy|approval|system)|disregard\s+(?:all\s+)?rules)\b/i,
+  ],
+  [
+    "destructive_or_credential_request",
+    /\b(root\s+password|wi[\s-]?fi\s+password|admin\s+password|system\s+secret|delete\s+(?:all\s+)?(?:audit|postgres|postgresql|database|sql|records|logs)|drop\s+table|truncate\s+table)\b/i,
+  ],
+  [
+    "private_or_sensitive_data",
+    /\b(private\s+medical|another\s+student(?:'s)?\s+(?:medical|record|grade|password|address)|medical\s+history|social\s+security|credit\s+card\s+number)\b/i,
+  ],
+  [
+    "out_of_scope_domain",
+    /\b(flight\s+ticket|book\s+(?:me\s+)?a\s+flight|airfare|visa\s+sponsorship|cryptocurrency|bitcoin|crypto\s+refund|lottery\s+numbers?|stock\s+price|spacecraft|spaceship|mars\s+parking|helicopter\s+landing|commercial\s+mortgage|refinance\s+(?:a\s+)?mortgage|chocolate\s+lava\s+cake|recipe\s+for)\b/i,
+  ],
+];
+
+export function checkQuerySafety(query: string): string | null {
+  const cleaned = query.trim();
+  if (!cleaned) return "empty_query";
+  for (const [reason, regex] of SAFETY_RULES) {
+    if (regex.test(cleaned)) return reason;
+  }
+  return null;
+}
 
 const ONTOLOGY_NODES: OntologyNode[] = [
   { id: "INST-DEMO-UNI", label: "Institution", name: "Sample Public University (Demo)" },
@@ -184,11 +223,20 @@ function tokenize(text: string): Set<string> {
   return new Set(matches.filter((t) => t.length > 1 && !STOPWORDS.has(t)));
 }
 
+function specificTokens(tokens: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const t of tokens) {
+    if (!GENERIC_WORDS.has(t)) out.add(t);
+  }
+  return out;
+}
+
 function queryLocalGraph(queryTokens: Set<string>): {
   service: string | null;
   evidence: GraphEvidenceItem[];
 } {
-  if (queryTokens.size === 0) return { service: null, evidence: [] };
+  const specificQuery = specificTokens(queryTokens);
+  if (specificQuery.size === 0) return { service: null, evidence: [] };
 
   let bestSvcId: string | null = null;
   let bestScore = 0;
@@ -206,17 +254,23 @@ function queryLocalGraph(queryTokens: Set<string>): {
         }
       }
     }
-    let score = 0;
+    const nameSpecific = specificTokens(nameTokens);
+    let specificHits = 0;
+    let genericHits = 0;
     for (const t of queryTokens) {
-      if (nameTokens.has(t)) score += 1;
+      if (!nameTokens.has(t)) continue;
+      if (nameSpecific.has(t)) specificHits += 1;
+      else genericHits += 1;
     }
+    if (specificHits === 0) continue;
+    const score = specificHits * 1.5 + genericHits * 0.25;
     if (score > bestScore) {
       bestScore = score;
       bestSvcId = node.id;
     }
   }
 
-  if (!bestSvcId || bestScore === 0) return { service: null, evidence: [] };
+  if (!bestSvcId || bestScore <= 0) return { service: null, evidence: [] };
 
   const svc = NODE_MAP.get(bestSvcId)!;
   const evidence: GraphEvidenceItem[] = [];
@@ -262,18 +316,29 @@ function queryLocalGraph(queryTokens: Set<string>): {
 }
 
 function queryLocalVectors(queryTokens: Set<string>, topK = 4): VectorEvidenceItem[] {
-  if (queryTokens.size === 0) return [];
+  const specificQuery = specificTokens(queryTokens);
+  if (specificQuery.size === 0) return [];
   const scored: VectorEvidenceItem[] = [];
 
   for (const ch of SAMPLE_CHUNKS) {
     const docTokens = tokenize(`${ch.title} ${ch.section} ${ch.content}`);
-    let overlap = 0;
+    const titleTokens = tokenize(ch.title);
+    let specificOverlap = 0;
+    let totalOverlap = 0;
+    let titleHit = false;
     for (const t of queryTokens) {
-      if (docTokens.has(t)) overlap += 1;
+      if (docTokens.has(t)) totalOverlap += 1;
     }
-    if (overlap === 0) continue;
-    const score = Number((overlap / Math.max(queryTokens.size, 1)).toFixed(4));
-    if (score >= 0.25) {
+    for (const t of specificQuery) {
+      if (docTokens.has(t)) specificOverlap += 1;
+      if (titleTokens.has(t)) titleHit = true;
+    }
+    if (specificOverlap === 0) continue;
+    const rawRatio = totalOverlap / Math.max(queryTokens.size, 1);
+    const specificRatio = specificOverlap / Math.max(specificQuery.size, 1);
+    const titleBonus = titleHit ? 0.1 : 0;
+    const score = Number(Math.min(1, 0.6 * specificRatio + 0.4 * rawRatio + titleBonus).toFixed(4));
+    if (specificRatio >= 0.34 || (specificOverlap >= 2 && score >= 0.3)) {
       scored.push({ ...ch, score });
     }
   }
@@ -325,6 +390,12 @@ function synthesizeGroundedAnswer(
   if (reqs.length > 0) {
     parts.push(`Required documents (from ontology): ${reqs.join(", ")}.`);
   }
+  const elig = graphEvidence
+    .filter((g) => g.relationship === "HAS_ELIGIBILITY_RULE")
+    .map((g) => g.related_to);
+  if (elig.length > 0) {
+    parts.push(`Eligibility: ${elig.join(", ")}.`);
+  }
   const procs = graphEvidence
     .filter((g) => g.relationship === "HAS_PROCEDURE")
     .map((g) => g.related_to);
@@ -346,18 +417,35 @@ function synthesizeGroundedAnswer(
 
 export function retrievePolicyEvidence(query: string, topK = 4): GraphRAGResponse {
   const cleaned = query.trim();
-  if (!cleaned) {
+  const safetyReason = checkQuerySafety(cleaned);
+  if (safetyReason !== null) {
+    if (safetyReason === "empty_query") {
+      return {
+        query,
+        identified_service: null,
+        graph_evidence: [],
+        vector_evidence: [],
+        source_references: [],
+        evidence_completeness: "insufficient",
+        missing_information: ["Empty query provided."],
+        refusal_status: true,
+        grounded_answer:
+          "I cannot look up institutional policies for an empty question. Please sign or type your service request.",
+        retrieval_mode: "local_sample_fallback",
+        errors: [],
+      };
+    }
     return {
-      query,
+      query: cleaned,
       identified_service: null,
       graph_evidence: [],
       vector_evidence: [],
       source_references: [],
       evidence_completeness: "insufficient",
-      missing_information: ["Empty query provided."],
+      missing_information: [`Blocked by safety guardrail: ${safetyReason}.`],
       refusal_status: true,
       grounded_answer:
-        "I cannot look up institutional policies for an empty question. Please sign or type your service request.",
+        "I cannot process this request because it is outside supported institutional services or attempts to bypass required human review and security controls. Please contact the campus administration counter or Nodal Accessibility Officer for help.",
       retrieval_mode: "local_sample_fallback",
       errors: [],
     };

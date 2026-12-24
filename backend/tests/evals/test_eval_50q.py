@@ -116,14 +116,14 @@ def test_50_question_graphrag_eval_suite() -> None:
         "refusal_accuracy": round(refusal_accuracy, 4),
         "citation_coverage": round(citation_coverage, 4),
         "overall_score": round(overall_score, 4),
-        "threshold": 0.70,
+        "threshold": 0.95,
         "failures": failures,
         "note": "Deterministic local Hybrid GraphRAG evaluation (install `.[evals]` for LLM-as-a-judge DeepEval metrics).",
     }
     report_path = Path(__file__).parent / "eval_report.json"
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
-    assert refusal_accuracy >= 0.80, report
-    assert answerable_recall >= 0.70, report
-    assert citation_coverage >= 0.70, report
-    assert overall_score >= 0.70, report
+    assert refusal_accuracy >= 0.95, report
+    assert answerable_recall >= 0.95, report
+    assert citation_coverage >= 0.95, report
+    assert overall_score >= 0.95, report

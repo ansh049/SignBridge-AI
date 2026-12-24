@@ -3,14 +3,17 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 
 from scripts.train_isl_model import (
     FEATURE_DIM,
     SignBiLSTM,
+    compute_calibration_metrics,
     generate_in_memory_smoke_data,
     topk_accuracy,
     train_and_evaluate,
+    validate_signer_splits,
 )
 
 
@@ -48,3 +51,24 @@ def test_smoke_training_saves_checkpoint_and_metrics(tmp_path: Path) -> None:
     assert (tmp_path / "eval_metrics.json").exists()
     assert len(summary["sample_predictions"]) == 3
     assert summary["test_metrics"]["num_samples"] == 8
+
+
+def test_validate_signer_splits_detects_overlap() -> None:
+    splits = {
+        "train": {"S01", "S02"},
+        "val": {"S02", "S03"},
+        "test": {"S04"},
+    }
+    warnings = validate_signer_splits(splits, strict=False)
+    assert len(warnings) == 1
+    assert "S02" in warnings[0]
+    with pytest.raises(ValueError, match="Signer-independent"):
+        validate_signer_splits(splits, strict=True)
+
+
+def test_compute_calibration_metrics_range() -> None:
+    logits = np.array([[5.0, -1.0, -1.0], [-1.0, 5.0, -1.0]])
+    targets = np.array([0, 1])
+    cal = compute_calibration_metrics(logits, targets)
+    assert 0.0 <= cal["ece"] <= 0.1
+    assert 0.0 <= cal["brier_score"] <= 0.1
