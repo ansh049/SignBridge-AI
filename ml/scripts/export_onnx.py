@@ -1,10 +1,10 @@
-"""Export trained SignBiLSTM PyTorch checkpoint to ONNX and benchmark CPU inference.
+"""Export trained SignBiLSTM PyTorch checkpoint to ONNX and benchmark inference (GPU or CPU).
 
 Steps performed:
-  1. Load best PyTorch checkpoint and architecture config.
+  1. Load best PyTorch checkpoint and architecture config onto the selected device.
   2. Export to ONNX with dynamic batch size (`features`, `mask` -> `logits`).
   3. Validate ONNX Runtime output matches PyTorch output within tolerance.
-  4. Benchmark CPU inference latency (mean, p50, p95, p99 ms) against <100 ms target.
+  4. Benchmark inference latency (mean, p50, p95, p99 ms) against <100 ms target.
   5. Save `isl_model.onnx`, `label_map.json`, and `model_metadata.json`.
 """
 
@@ -40,12 +40,26 @@ def export_and_validate(
     benchmark_runs: int = 100,
     warmup_runs: int = 10,
     tolerance: float = 1e-4,
+    device_pref: str = "auto",
 ) -> dict[str, Any]:
-    """Export checkpoint to ONNX, verify numeric parity, and benchmark CPU latency."""
+    """Export checkpoint to ONNX, verify numeric parity, and benchmark GPU/CPU latency."""
     if not checkpoint_path.exists():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
-    ckpt = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+    pref = device_pref.lower()
+    if pref == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                "CUDA GPU requested (--device cuda) but torch.cuda.is_available() is False. "
+                "In Google Colab, switch to Runtime -> Change runtime type -> T4 GPU."
+            )
+        device = torch.device("cuda")
+    elif pref == "cpu":
+        device = torch.device("cpu")
+    else:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    ckpt = torch.load(checkpoint_path, map_location=device, weights_only=True)
     cfg = ckpt["config"]
     label_names: list[str] = ckpt["label_names"]
 
@@ -54,7 +68,7 @@ def export_and_validate(
         hidden_dim=cfg["hidden_dim"],
         num_layers=cfg["num_layers"],
         num_classes=cfg["num_classes"],
-    )
+    ).to(device)
     model.load_state_dict(ckpt["model_state_dict"])
     model.eval()
 
@@ -65,8 +79,8 @@ def export_and_validate(
 
     seq_len = int(cfg["seq_len"])
     input_dim = int(cfg["input_dim"])
-    dummy_features = torch.randn(1, seq_len, input_dim, dtype=torch.float32)
-    dummy_mask = torch.ones(1, seq_len, dtype=torch.float32)
+    dummy_features = torch.randn(1, seq_len, input_dim, dtype=torch.float32, device=device)
+    dummy_mask = torch.ones(1, seq_len, dtype=torch.float32, device=device)
 
     torch.onnx.export(
         model,
@@ -87,26 +101,33 @@ def export_and_validate(
     onnx_model = onnx.load(str(onnx_path))
     onnx.checker.check_model(onnx_model)
 
+    available_providers = ort.get_available_providers()
+    if device.type == "cuda" and "CUDAExecutionProvider" in available_providers:
+        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    else:
+        providers = ["CPUExecutionProvider"]
+
     # Numerical parity check vs PyTorch (batch=1 and batch=4)
-    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    session = ort.InferenceSession(str(onnx_path), providers=providers)
+    active_providers = session.get_providers()
     max_abs_diff = 0.0
     for batch_size in (1, 4):
-        test_x = torch.randn(batch_size, seq_len, input_dim, dtype=torch.float32)
-        test_m = torch.ones(batch_size, seq_len, dtype=torch.float32)
+        test_x = torch.randn(batch_size, seq_len, input_dim, dtype=torch.float32, device=device)
+        test_m = torch.ones(batch_size, seq_len, dtype=torch.float32, device=device)
         if batch_size > 1:
             test_m[:, seq_len // 2 :] = 0.0
         with torch.no_grad():
-            pt_out = model(test_x, test_m).numpy()
+            pt_out = model(test_x, test_m).cpu().numpy()
         ort_out = session.run(
             ["logits"],
-            {"features": test_x.numpy(), "mask": test_m.numpy()},
+            {"features": test_x.cpu().numpy(), "mask": test_m.cpu().numpy()},
         )[0]
         diff = float(np.max(np.abs(pt_out - ort_out)))
         max_abs_diff = max(max_abs_diff, diff)
 
     parity_ok = max_abs_diff <= tolerance
 
-    # CPU inference latency benchmark (batch=1 sliding window)
+    # Inference latency benchmark (batch=1 sliding window)
     bench_x = np.random.randn(1, seq_len, input_dim).astype(np.float32)
     bench_m = np.ones((1, seq_len), dtype=np.float32)
     for _ in range(warmup_runs):
@@ -127,11 +148,24 @@ def export_and_validate(
     label_map = {str(i): name for i, name in enumerate(label_names)}
     label_map_path.write_text(json.dumps(label_map, indent=2), encoding="utf-8")
 
+    latency_stats = {
+        "providers": active_providers,
+        "warmup_runs": warmup_runs,
+        "benchmark_runs": benchmark_runs,
+        "mean": round(mean_ms, 3),
+        "p50": round(p50, 3),
+        "p95": round(p95, 3),
+        "p99": round(p99, 3),
+        "under_100ms_target": bool(p95 < 100.0),
+    }
+
     metadata = {
         "source_checkpoint": str(checkpoint_path),
         "onnx_path": str(onnx_path),
         "onnx_size_kb": round(onnx_path.stat().st_size / 1024.0, 2),
         "opset_version": opset,
+        "device": str(device),
+        "ort_providers": active_providers,
         "input_spec": {
             "features": ["batch_size", seq_len, input_dim],
             "mask": ["batch_size", seq_len],
@@ -145,15 +179,8 @@ def export_and_validate(
             "tolerance": tolerance,
             "passed": parity_ok,
         },
-        "cpu_latency_ms": {
-            "warmup_runs": warmup_runs,
-            "benchmark_runs": benchmark_runs,
-            "mean": round(mean_ms, 3),
-            "p50": round(p50, 3),
-            "p95": round(p95, 3),
-            "p99": round(p99, 3),
-            "under_100ms_target": bool(p95 < 100.0),
-        },
+        "latency_ms": latency_stats,
+        "cpu_latency_ms": latency_stats,
     }
     meta_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     return metadata
@@ -165,6 +192,7 @@ def main() -> None:
     parser.add_argument("--export-dir", type=Path, default=DEFAULT_EXPORT_DIR)
     parser.add_argument("--opset", type=int, default=17)
     parser.add_argument("--benchmark-runs", type=int, default=100)
+    parser.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
     args = parser.parse_args()
 
     meta = export_and_validate(
@@ -172,6 +200,7 @@ def main() -> None:
         export_dir=args.export_dir,
         opset=args.opset,
         benchmark_runs=args.benchmark_runs,
+        device_pref=args.device,
     )
     print(json.dumps(meta, indent=2))
     if not meta["parity_check"]["passed"]:

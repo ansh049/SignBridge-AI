@@ -350,6 +350,7 @@ def evaluate_model(
     device: torch.device,
     label_names: list[str],
     temperature: float = 1.0,
+    amp_enabled: bool = False,
 ) -> dict[str, Any]:
     """Compute loss, top-1, top-5, macro P/R/F1, calibration (ECE/Brier), and confusion matrix."""
     model.eval()
@@ -358,15 +359,19 @@ def evaluate_model(
     all_targets: list[np.ndarray] = []
     total_loss = 0.0
     total_count = 0
+    non_blocking = device.type == "cuda"
 
     for x, mask, y in loader:
-        x, mask, y = x.to(device), mask.to(device), y.to(device)
-        logits = model(x, mask) / max(temperature, 1e-3)
-        loss = criterion(logits, y)
+        x = x.to(device, non_blocking=non_blocking)
+        mask = mask.to(device, non_blocking=non_blocking)
+        y = y.to(device, non_blocking=non_blocking)
+        with torch.amp.autocast("cuda", enabled=amp_enabled and device.type == "cuda"):
+            logits = model(x, mask) / max(temperature, 1e-3)
+            loss = criterion(logits, y)
         bs = y.size(0)
         total_loss += float(loss.item()) * bs
         total_count += bs
-        all_logits.append(logits.cpu().numpy())
+        all_logits.append(logits.float().cpu().numpy())
         all_targets.append(y.cpu().numpy())
 
     if total_count == 0:
@@ -411,6 +416,28 @@ def evaluate_model(
     }
 
 
+def resolve_device(device_pref: str = "auto", require_gpu: bool = False) -> torch.device:
+    """Resolve training device (`auto`, `cuda`, or `cpu`)."""
+    pref = device_pref.lower()
+    if pref == "cpu":
+        if require_gpu:
+            raise RuntimeError("GPU required (--require-gpu) but --device cpu was specified.")
+        return torch.device("cpu")
+    if pref == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                "CUDA GPU requested (--device cuda) but torch.cuda.is_available() is False. "
+                "In Google Colab, switch to Runtime -> Change runtime type -> T4 GPU."
+            )
+        return torch.device("cuda")
+    if require_gpu and not torch.cuda.is_available():
+        raise RuntimeError(
+            "GPU required (--require-gpu) but no CUDA GPU was detected. "
+            "In Google Colab, switch to Runtime -> Change runtime type -> T4 GPU."
+        )
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
 def train_and_evaluate(
     splits: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]],
     label_names: list[str],
@@ -424,10 +451,20 @@ def train_and_evaluate(
     label_smoothing: float = 0.05,
     seed: int = 42,
     mode_tag: str = "real",
+    device_pref: str = "auto",
+    require_gpu: bool = False,
+    use_amp: bool = True,
+    num_workers: int = 0,
 ) -> dict[str, Any]:
-    """Train SignBiLSTM with augmentations, class weighting, cosine LR, and calibration."""
+    """Train SignBiLSTM with CUDA GPU acceleration, AMP, augmentations, class weighting, and calibration."""
     set_seed(seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = resolve_device(device_pref=device_pref, require_gpu=require_gpu)
+    is_cuda = device.type == "cuda"
+    amp_enabled = bool(use_amp and is_cuda)
+    non_blocking = is_cuda
+    gpu_name = torch.cuda.get_device_name(0) if is_cuda else None
+    if is_cuda:
+        torch.backends.cudnn.benchmark = True
 
     train_f, train_m, train_y = splits["train"]
     val_f, val_m, val_y = splits["val"]
@@ -440,20 +477,25 @@ def train_and_evaluate(
     seq_len = int(train_f.shape[1])
     num_classes = len(label_names)
 
+    loader_kwargs: dict[str, Any] = {
+        "batch_size": batch_size,
+        "pin_memory": is_cuda,
+        "num_workers": max(0, int(num_workers)),
+    }
     train_loader = DataLoader(
         SignSequenceDataset(train_f, train_m, train_y, augment=True),
-        batch_size=batch_size,
         shuffle=True,
+        **loader_kwargs,
     )
     val_loader = DataLoader(
         SignSequenceDataset(val_f, val_m, val_y, augment=False),
-        batch_size=batch_size,
         shuffle=False,
+        **loader_kwargs,
     )
     test_loader = DataLoader(
         SignSequenceDataset(test_f, test_m, test_y, augment=False),
-        batch_size=batch_size,
         shuffle=False,
+        **loader_kwargs,
     )
 
     model = SignBiLSTM(
@@ -466,6 +508,7 @@ def train_and_evaluate(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
     class_weights = _compute_class_weights(train_y, num_classes).to(device)
     criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=label_smoothing)
+    scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = output_dir / "isl_bilstm_best.pt"
@@ -483,20 +526,27 @@ def train_and_evaluate(
         running_loss = 0.0
         seen = 0
         for x, mask, y in train_loader:
-            x, mask, y = x.to(device), mask.to(device), y.to(device)
-            optimizer.zero_grad()
-            logits = model(x, mask)
-            loss = criterion(logits, y)
-            loss.backward()
+            x = x.to(device, non_blocking=non_blocking)
+            mask = mask.to(device, non_blocking=non_blocking)
+            y = y.to(device, non_blocking=non_blocking)
+            optimizer.zero_grad(set_to_none=True)
+            with torch.amp.autocast("cuda", enabled=amp_enabled):
+                logits = model(x, mask)
+                loss = criterion(logits, y)
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
             bs = y.size(0)
             running_loss += float(loss.item()) * bs
             seen += bs
 
         scheduler.step()
         train_loss = running_loss / max(seen, 1)
-        val_metrics = evaluate_model(model, val_loader, device, label_names)
+        val_metrics = evaluate_model(
+            model, val_loader, device, label_names, amp_enabled=amp_enabled
+        )
         score = val_metrics["macro_f1"] if len(val_y) > 0 else -train_loss
 
         history.append(
@@ -539,15 +589,17 @@ def train_and_evaluate(
 
     best_ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
     model.load_state_dict(best_ckpt["model_state_dict"])
-    test_metrics = evaluate_model(model, test_loader, device, label_names)
+    test_metrics = evaluate_model(
+        model, test_loader, device, label_names, amp_enabled=amp_enabled
+    )
 
     sample_preds: list[dict[str, Any]] = []
     if len(test_y) > 0:
         model.eval()
-        with torch.no_grad():
-            sx = torch.from_numpy(test_f[:3]).to(device)
-            sm = torch.from_numpy(test_m[:3]).to(device)
-            probs = torch.softmax(model(sx, sm), dim=-1).cpu().numpy()
+        with torch.no_grad(), torch.amp.autocast("cuda", enabled=amp_enabled):
+            sx = torch.from_numpy(test_f[:3]).to(device, non_blocking=non_blocking)
+            sm = torch.from_numpy(test_m[:3]).to(device, non_blocking=non_blocking)
+            probs = torch.softmax(model(sx, sm), dim=-1).float().cpu().numpy()
         for i in range(len(probs)):
             pred_idx = int(np.argmax(probs[i]))
             sample_preds.append(
@@ -564,6 +616,8 @@ def train_and_evaluate(
     summary = {
         "mode": mode_tag,
         "device": str(device),
+        "gpu_name": gpu_name,
+        "amp_enabled": amp_enabled,
         "input_dim": input_dim,
         "seq_len": seq_len,
         "num_classes": num_classes,
@@ -600,6 +654,10 @@ def main() -> None:
     parser.add_argument("--label-smoothing", type=float, default=0.05)
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
+    parser.add_argument("--require-gpu", action="store_true", help="Fail immediately if CUDA GPU is unavailable.")
+    parser.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True, help="Enable CUDA mixed precision (AMP).")
+    parser.add_argument("--num-workers", type=int, default=0, help="DataLoader worker processes.")
     args = parser.parse_args()
 
     if args.smoke_test:
@@ -624,6 +682,10 @@ def main() -> None:
         patience=args.patience,
         seed=args.seed,
         mode_tag=tag,
+        device_pref=args.device,
+        require_gpu=args.require_gpu,
+        use_amp=args.amp,
+        num_workers=args.num_workers,
     )
     compact = {k: v for k, v in summary.items() if k not in {"history"}}
     compact["test_metrics"] = {

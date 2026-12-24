@@ -224,8 +224,18 @@ def train_and_save_auditor(
         x, y = generate_synthetic_auditor_dataset(n_samples=n_samples, seed=seed)
         mode = "synthetic_smoke_auditor"
 
+    unique_classes, counts = np.unique(y, return_counts=True)
+    if len(unique_classes) < 2:
+        raise ValueError(
+            f"Reliability auditor requires both reliable (0) and unreliable (1) examples, "
+            f"but found only class {unique_classes.tolist()} (counts={counts.tolist()}). "
+            "Check that your ISL dataset has >=2 sign classes (e.g. pull the updated extract_keypoints.py) "
+            "or run train_shap_auditor.py without --predictions-jsonl for a synthetic smoke export."
+        )
+
+    stratify_y = y if int(np.min(counts)) >= 2 else None
     x_train, x_test, y_train, y_test = train_test_split(
-        x, y, test_size=0.25, random_state=seed, stratify=y
+        x, y, test_size=0.25, random_state=seed, stratify=stratify_y
     )
 
     clf = RandomForestClassifier(
@@ -236,19 +246,34 @@ def train_and_save_auditor(
     )
     clf.fit(x_train, y_train)
 
-    probs = clf.predict_proba(x_test)[:, 1]
+    proba_all = clf.predict_proba(x_test)
+    if proba_all.shape[1] < 2:
+        pos_class = int(clf.classes_[0])
+        probs = np.ones(len(x_test), dtype=np.float64) if pos_class == 1 else np.zeros(len(x_test), dtype=np.float64)
+    else:
+        probs = proba_all[:, 1]
+
     prec, rec, thresholds = precision_recall_curve(y_test, probs)
     f1s = (2 * prec[:-1] * rec[:-1]) / np.maximum(prec[:-1] + rec[:-1], 1e-9)
     best_threshold = float(thresholds[int(np.argmax(f1s))]) if len(thresholds) > 0 else 0.5
     preds = (probs >= best_threshold).astype(np.int64)
 
     acc = float(accuracy_score(y_test, preds))
-    auc = float(roc_auc_score(y_test, probs))
-    pr_auc = float(average_precision_score(y_test, probs))
+    if len(np.unique(y_test)) >= 2:
+        auc = float(roc_auc_score(y_test, probs))
+        pr_auc = float(average_precision_score(y_test, probs))
+    else:
+        auc = 0.0
+        pr_auc = 0.0
     brier = float(brier_score_loss(y_test, probs))
     ece = _compute_binary_ece(y_test, probs)
     report_dict = classification_report(
-        y_test, preds, target_names=["reliable", "unreliable"], output_dict=True
+        y_test,
+        preds,
+        labels=[0, 1],
+        target_names=["reliable", "unreliable"],
+        output_dict=True,
+        zero_division=0,
     )
 
     explainer = shap.TreeExplainer(clf)

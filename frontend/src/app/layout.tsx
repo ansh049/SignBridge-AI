@@ -6,7 +6,7 @@ import "./globals.css";
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 export const viewport: Viewport = {
-  themeColor: "#1d4ed8",
+  themeColor: "#0b6b53",
   width: "device-width",
   initialScale: 1,
 };
@@ -14,7 +14,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "SignBridge AI — Two-Way ISL Accessibility Studio",
+    default: "SignBridge AI — Two-Way ISL Civic Studio",
     template: "%s | SignBridge AI",
   },
   description:
@@ -45,14 +45,14 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "SignBridge AI",
-    title: "SignBridge AI — Two-Way ISL Accessibility Studio",
+    title: "SignBridge AI — Two-Way ISL Civic Studio",
     description:
       "Privacy-first two-way Indian Sign Language studio for public-service counters with verified policy Q&A and staff-reviewed requests.",
     images: [{ url: "/pwa-512x512.png", width: 512, height: 512, alt: "SignBridge AI logo" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "SignBridge AI — Two-Way ISL Accessibility Studio",
+    title: "SignBridge AI — Two-Way ISL Civic Studio",
     description:
       "Privacy-first two-way Indian Sign Language studio for public-service counters with verified policy Q&A and staff-reviewed requests.",
     images: ["/pwa-512x512.png"],
@@ -94,17 +94,17 @@ export default function RootLayout({
         />
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap"
         />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD) }}
         />
       </head>
-      <body className="min-h-screen antialiased selection:bg-blue-600/20 selection:text-blue-900 dark:selection:bg-blue-400/30 dark:selection:text-blue-100">
+      <body className="min-h-screen antialiased selection:bg-[#0b6b53]/20 selection:text-[#084f3d] dark:selection:bg-emerald-400/25 dark:selection:text-emerald-100">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-blue-700 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#0b6b53] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
         >
           Skip to main content
         </a>

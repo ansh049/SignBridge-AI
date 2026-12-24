@@ -346,7 +346,7 @@ export default function StaffApprovalsPage() {
                     onChange={(e) => setStaffId(e.target.value)}
                     placeholder="OFF-ADMIN"
                     autoComplete="username"
-                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-[#0b6b53] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 </label>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -358,7 +358,7 @@ export default function StaffApprovalsPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete="new-password"
-                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#0b6b53] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 </label>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -370,7 +370,7 @@ export default function StaffApprovalsPage() {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     autoComplete="new-password"
-                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#0b6b53] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 </label>
                 <button
@@ -391,7 +391,7 @@ export default function StaffApprovalsPage() {
                       value={staffId}
                       onChange={(e) => setStaffId(e.target.value)}
                       autoComplete="username"
-                      className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-[#0b6b53] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                     />
                   </label>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -401,7 +401,7 @@ export default function StaffApprovalsPage() {
                       onChange={(e) =>
                         setStaffRole(e.target.value as "officer" | "staff" | "admin")
                       }
-                      className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-[#0b6b53] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                     >
                       <option value="officer">Officer</option>
                       <option value="staff">Staff</option>
@@ -417,7 +417,7 @@ export default function StaffApprovalsPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete="current-password"
-                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    className="mt-1.5 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#0b6b53] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 </label>
                 <button
@@ -598,7 +598,7 @@ export default function StaffApprovalsPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search ID, service, or text..."
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder-slate-500"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-[#0b6b53] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder-slate-500"
                 />
               </label>
             </div>
@@ -621,7 +621,7 @@ export default function StaffApprovalsPage() {
                         onClick={() => setSelectedId(d.id)}
                         className={`flex w-full flex-col gap-1 p-4 text-left transition-colors ${
                           isSelected
-                            ? "bg-blue-50/80 dark:bg-blue-950/40"
+                            ? "bg-[#e4f1ec]/80 dark:bg-[#102a21]"
                             : "hover:bg-slate-50 dark:hover:bg-slate-800/50"
                         }`}
                       >
@@ -688,7 +688,7 @@ export default function StaffApprovalsPage() {
                         {docs.length > 0 && (
                           <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50">
                             <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                              <FileText className="h-3.5 w-3.5 text-blue-700 dark:text-blue-400" />
+                              <FileText className="h-3.5 w-3.5 text-[#0b6b53] dark:text-emerald-400" />
                               Required documents
                             </p>
                             <ul className="mt-2.5 grid gap-1.5 sm:grid-cols-2">
@@ -718,7 +718,7 @@ export default function StaffApprovalsPage() {
                                   }))
                                 }
                                 placeholder="Add verification note or reason for rejection..."
-                                className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-700 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                                className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 placeholder-slate-400 focus:border-[#0b6b53] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                               />
                             </label>
                             <div className="flex flex-wrap items-center gap-2.5">

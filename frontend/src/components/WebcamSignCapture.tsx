@@ -475,7 +475,7 @@ export function WebcamSignCapture() {
           <button
             type="button"
             onClick={startCapture}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-700 px-4 text-xs font-semibold text-white transition-all duration-150 hover:bg-blue-800 active:scale-[0.98] whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0b6b53] px-4 text-xs font-semibold text-white transition-all duration-150 hover:bg-[#08523f] active:scale-[0.98] whitespace-nowrap shrink-0 dark:bg-emerald-500 dark:text-[#06241b] dark:hover:bg-emerald-400"
           >
             <Camera className="h-3.5 w-3.5" />
             Start Camera
@@ -507,7 +507,7 @@ export function WebcamSignCapture() {
           aria-pressed={mirrored}
           className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3.5 text-xs font-medium transition whitespace-nowrap shrink-0 ${
             mirrored
-              ? "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+              ? "border-emerald-200 bg-[#e4f1ec] text-[#08523f] dark:border-emerald-800 dark:bg-[#102a21] dark:text-emerald-300"
               : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           }`}
         >
@@ -520,7 +520,7 @@ export function WebcamSignCapture() {
           onClick={previewSample}
           className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
         >
-          <Sparkles className="h-3.5 w-3.5 text-blue-700 dark:text-blue-400" />
+          <Sparkles className="h-3.5 w-3.5 text-[#0b6b53] dark:text-emerald-400" />
           Preview Sample
         </button>
 
@@ -606,9 +606,9 @@ export function WebcamSignCapture() {
             glossSequence.map((token, idx) => (
               <span
                 key={`${token}-${idx}`}
-                className="animate-pop inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-3 py-1.5 font-mono text-xs font-semibold text-blue-800 dark:bg-blue-950/70 dark:text-blue-200"
+                className="animate-pop inline-flex items-center gap-1.5 rounded-lg bg-[#e4f1ec] px-3 py-1.5 font-mono text-xs font-semibold text-[#08523f] dark:bg-[#102a21] dark:text-emerald-200"
               >
-                <span className="text-[10px] text-blue-500 tabular-nums dark:text-blue-400">
+                <span className="text-[10px] text-[#0b6b53] tabular-nums dark:text-emerald-400">
                   {idx + 1}.
                 </span>
                 {token}

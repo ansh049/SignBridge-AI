@@ -43,19 +43,29 @@ def sha256_file(path: Path) -> str:
 
 
 def discover_videos(dataset_root: Path, extensions: tuple[str, ...] = (".mp4", ".mov", ".avi")) -> list[tuple[str, Path]]:
-    """Discover videos organized as `<dataset_root>/<label>/<video>.mp4`."""
+    """Discover videos organized as `<label>/<video>.mp4` or nested `<category>/<label>/<video>.mp4`."""
     entries: list[tuple[str, Path]] = []
     if not dataset_root.exists():
         return entries
 
-    for label_dir in sorted(p for p in dataset_root.iterdir() if p.is_dir()):
-        label = label_dir.name.strip()
-        if not label or label.startswith("."):
+    for video in sorted(dataset_root.rglob("*")):
+        if not video.is_file() or video.suffix.lower() not in extensions:
             continue
-        for video in sorted(label_dir.rglob("*")):
-            if video.is_file() and video.suffix.lower() in extensions:
-                entries.append((label, video))
+        rel_parts = video.relative_to(dataset_root).parts
+        if any(part.startswith(".") or part == "__MACOSX" for part in rel_parts):
+            continue
+        if len(rel_parts) >= 2:
+            # Uses the immediate parent folder name so both `<label>/<video>` and
+            # INCLUDE-50 `<category>/<label>/<video>` map to the actual sign label.
+            label = video.parent.name.strip()
+        else:
+            continue
+        if label:
+            entries.append((label, video))
     return entries
+
+
+_MEDIAPIPE_GPU_FAILED = False
 
 
 def extract_frames_with_mediapipe(
@@ -63,8 +73,10 @@ def extract_frames_with_mediapipe(
     hand_model_path: Path,
     pose_model_path: Path,
     max_frames: int = 150,
+    delegate: str = "auto",
 ) -> list[dict[str, Any]]:
     """Process one video frame-by-frame using MediaPipe Hand & Pose Landmarkers."""
+    global _MEDIAPIPE_GPU_FAILED
     import cv2
     import mediapipe as mp
     from mediapipe.tasks import python as mp_python
@@ -77,28 +89,56 @@ def extract_frames_with_mediapipe(
             f"pose={pose_model_path} (exists={pose_model_path.exists()})"
         )
 
-    hand_opts = vision.HandLandmarkerOptions(
-        base_options=mp_python.BaseOptions(model_asset_path=str(hand_model_path)),
-        running_mode=vision.RunningMode.VIDEO,
-        num_hands=2,
-    )
-    pose_opts = vision.PoseLandmarkerOptions(
-        base_options=mp_python.BaseOptions(model_asset_path=str(pose_model_path)),
-        running_mode=vision.RunningMode.VIDEO,
-        num_poses=1,
-    )
+    def _build_detectors(use_gpu: bool) -> tuple[Any, Any]:
+        del_enum = (
+            mp_python.BaseOptions.Delegate.GPU
+            if use_gpu
+            else mp_python.BaseOptions.Delegate.CPU
+        )
+        hand_opts = vision.HandLandmarkerOptions(
+            base_options=mp_python.BaseOptions(
+                model_asset_path=str(hand_model_path), delegate=del_enum
+            ),
+            running_mode=vision.RunningMode.VIDEO,
+            num_hands=2,
+        )
+        pose_opts = vision.PoseLandmarkerOptions(
+            base_options=mp_python.BaseOptions(
+                model_asset_path=str(pose_model_path), delegate=del_enum
+            ),
+            running_mode=vision.RunningMode.VIDEO,
+            num_poses=1,
+        )
+        return (
+            vision.HandLandmarker.create_from_options(hand_opts),
+            vision.PoseLandmarker.create_from_options(pose_opts),
+        )
+
+    pref = delegate.lower()
+    if pref == "gpu":
+        hand_det, pose_det = _build_detectors(use_gpu=True)
+    elif pref == "cpu" or _MEDIAPIPE_GPU_FAILED:
+        hand_det, pose_det = _build_detectors(use_gpu=False)
+    else:
+        try:
+            hand_det, pose_det = _build_detectors(use_gpu=True)
+        except Exception as exc:
+            _MEDIAPIPE_GPU_FAILED = True
+            print(f"[extract_keypoints] MediaPipe GPU delegate unavailable ({exc}); falling back to CPU delegate.")
+            hand_det, pose_det = _build_detectors(use_gpu=False)
 
     frames: list[dict[str, Any]] = []
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
+        hand_det.close()
+        pose_det.close()
         raise RuntimeError(f"Could not open video file: {video_path}")
 
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     frame_idx = 0
 
     try:
-        with vision.HandLandmarker.create_from_options(hand_opts) as hand_det, \
-             vision.PoseLandmarker.create_from_options(pose_opts) as pose_det:
+        with hand_det, pose_det:
             while frame_idx < max_frames:
                 ok, bgr = cap.read()
                 if not ok:
@@ -183,6 +223,14 @@ def save_sample_npz(
         right_hand_visible_ratio=np.array(stats["right_hand_visible_ratio"], dtype=np.float32),
         pose_detected_ratio=np.array(stats["pose_detected_ratio"], dtype=np.float32),
         mean_visibility=np.array(stats["mean_visibility"], dtype=np.float32),
+        pose_mean_visibility=np.array(stats.get("pose_mean_visibility", stats["mean_visibility"]), dtype=np.float32),
+        hand_presence_ratio=np.array(
+            stats.get(
+                "hand_presence_ratio",
+                0.5 * (stats["left_hand_visible_ratio"] + stats["right_hand_visible_ratio"]),
+            ),
+            dtype=np.float32,
+        ),
         missing_landmark_ratio=np.array(stats["missing_landmark_ratio"], dtype=np.float32),
         mean_hand_displacement=np.array(stats["mean_hand_displacement"], dtype=np.float32),
     )
@@ -320,6 +368,12 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0, help="Process at most N videos (0 = all).")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
+        "--delegate",
+        choices=["auto", "gpu", "cpu"],
+        default="auto",
+        help="MediaPipe Tasks delegate (`auto` tries GPU then falls back to CPU).",
+    )
+    parser.add_argument(
         "--generate-synthetic",
         action="store_true",
         help="Generate a small synthetic `.npz` dataset to verify the extraction schema.",
@@ -345,7 +399,7 @@ def main() -> None:
     records: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
 
-    for label, video_path in videos:
+    for idx, (label, video_path) in enumerate(videos, start=1):
         file_hash = sha256_file(video_path)
         if file_hash in seen_hashes:
             duplicates.append({"duplicate": str(video_path), "original": str(seen_hashes[file_hash])})
@@ -353,7 +407,12 @@ def main() -> None:
         seen_hashes[file_hash] = video_path
 
         try:
-            frames = extract_frames_with_mediapipe(video_path, args.hand_model, args.pose_model)
+            frames = extract_frames_with_mediapipe(
+                video_path,
+                args.hand_model,
+                args.pose_model,
+                delegate=args.delegate,
+            )
             seq = preprocess_sequence(frames, seq_len=args.seq_len)
             out_path = args.output_dir / "samples" / label / f"{video_path.stem}.npz"
             save_sample_npz(
@@ -375,12 +434,15 @@ def main() -> None:
                     "missing_landmark_ratio": seq.stats["missing_landmark_ratio"],
                 }
             )
+            if idx % 25 == 0 or idx == len(videos):
+                print(f"[extract_keypoints] Processed {idx}/{len(videos)} videos (valid={sum(1 for r in records if r['is_valid'])})")
         except Exception as exc:
             errors.append({"video": str(video_path), "error": str(exc)})
 
     splits = create_stratified_splits(records, seed=args.seed)
     report = {
         "mode": "mediapipe_extraction",
+        "delegate_requested": args.delegate,
         "feature_dim": FEATURE_DIM,
         "seq_len": args.seq_len,
         "discovered_videos": len(videos),
@@ -395,6 +457,12 @@ def main() -> None:
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / "extraction_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if report["valid_samples"] == 0:
+        sample_err = errors[:3]
+        raise SystemExit(
+            f"Extraction produced 0 valid samples (errors={len(errors)}). "
+            f"First errors: {json.dumps(sample_err)}"
+        )
     (args.output_dir / "splits.json").write_text(json.dumps(splits, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
 

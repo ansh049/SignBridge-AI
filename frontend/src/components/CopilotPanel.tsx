@@ -216,7 +216,7 @@ export function CopilotPanel() {
                 type="button"
                 onClick={() => void runQuery()}
                 disabled={loading}
-                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white transition-all duration-150 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-55 sm:flex-none whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
+                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[#0b6b53] px-5 text-sm font-semibold text-white transition-all duration-150 hover:bg-[#08523f] active:scale-[0.98] disabled:opacity-55 sm:flex-none whitespace-nowrap shrink-0 dark:bg-emerald-500 dark:text-[#06241b] dark:hover:bg-emerald-400"
               >
                 {loading ? "Checking…" : "Look Up Policy"}
                 {!loading && <ArrowRight className="h-4 w-4" />}
@@ -239,7 +239,7 @@ export function CopilotPanel() {
                     : stage.status === "error"
                       ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
                       : stage.status === "active"
-                        ? "bg-blue-100 text-blue-700 animate-pulse dark:bg-blue-950 dark:text-blue-300"
+                        ? "bg-[#e4f1ec] text-[#0b6b53] animate-pulse dark:bg-[#102a21] dark:text-emerald-300"
                         : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
                 }`}
               >
@@ -302,7 +302,7 @@ export function CopilotPanel() {
                   see verified procedures, required documents, and draft a request for staff review.
                 </p>
               </div>
-              <ShieldCheck className="h-6 w-6 text-blue-700/70 shrink-0 dark:text-blue-400/70" />
+              <ShieldCheck className="h-6 w-6 text-[#0b6b53]/75 shrink-0 dark:text-emerald-400/75" />
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-slate-200/80 pt-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
@@ -356,7 +356,7 @@ export function CopilotPanel() {
               {result.ticket_draft && result.ticket_draft.required_documents.length > 0 && (
                 <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800/50">
                   <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
-                    <FileText className="h-3.5 w-3.5 text-blue-700 dark:text-blue-400" />
+                    <FileText className="h-3.5 w-3.5 text-[#0b6b53] dark:text-emerald-400" />
                     Documents to bring or attach
                   </p>
                   <ul className="mt-2.5 grid gap-1.5 sm:grid-cols-2">

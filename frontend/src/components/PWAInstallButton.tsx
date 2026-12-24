@@ -15,7 +15,7 @@ export function PWAInstallButton() {
       <button
         type="button"
         onClick={() => void install()}
-        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white transition hover:bg-blue-800 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
+        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0b6b53] px-3 text-xs font-semibold text-white transition hover:bg-[#08523f] whitespace-nowrap shrink-0 dark:bg-emerald-500 dark:text-[#06241b] dark:hover:bg-emerald-400"
       >
         <Download className="h-3.5 w-3.5" />
         Install App
